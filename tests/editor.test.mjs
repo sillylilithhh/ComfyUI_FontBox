@@ -25,6 +25,22 @@ e.buttons.plain.click();assert.equal(e.box().type,'text');assert.equal(e.inspect
 e.buttons.labels.click();assert(e.labelsHidden);assert([...e.layer.querySelectorAll('.body,.tag')].every(n=>n.hidden));
 type(e.inspector.querySelector('[data-key="text"]'),'Hidden but editable');assert.equal(e.box().text,'Hidden but editable');
 e.buttons.labels.click();assert(!region('a').querySelector('.body').hidden);
+// ComfyUI's document handlers must not receive text clipboard events from the shadow editor.
+const textField=e.inspector.querySelector('[data-key="text"]');
+const clipboardEvents=['copy','cut','paste'];
+let graphClipboardEvents=0;
+const graphClipboard=()=>{graphClipboardEvents++;};
+for(const name of clipboardEvents){
+    document.addEventListener(name,graphClipboard);
+    const event=new Event(name,{bubbles:true,composed:true,cancelable:true});
+    assert(textField.dispatchEvent(event));
+    assert.equal(event.defaultPrevented,false);
+    document.removeEventListener(name,graphClipboard);
+}
+assert.equal(graphClipboardEvents,0);
+const regionText=region('a').querySelector('[data-key="text"]');
+assert(regionText.dispatchEvent(new Event('contextmenu',{bubbles:true,composed:true,cancelable:true})));
+assert.equal(e.openPopover,null);
 e.buttons.palette.click();assert.equal(e.openPopover,'regionPalette');
 const palette=e.popovers.regionPalette;type(palette.querySelector('[aria-label="Hex color"]'),'#ABCDEF');
 palette.querySelector('button').click();assert.deepEqual(e.box().palette,['#ABCDEF']);
@@ -55,6 +71,40 @@ e.select('a');e.buttons.cloneBox.click();assert.equal(e.state.boxes.length,3);
 e.buttons.trash.click();assert.equal(e.state.boxes.length,2);
 e.buttons.clearBoxes.click();assert.equal(e.state.boxes.length,0);assert.equal(e.state.guides.length,1);
 e.undo();assert.equal(e.state.boxes.length,2);e.redo();assert.equal(e.state.boxes.length,0);
+// Alt-click still cycles overlapping regions. Alt-drag makes one editable copy at the drop point.
+const afterClear=e.serialize();
+e.load({boxes:[
+    {id:'front',x:.12,y:.1,w:.2,h:.2,type:'text',text:'Front',desc:'Headline',palette:['#ABCDEF']},
+    {id:'back',x:.15,y:.11,w:.2,h:.2,type:'obj',desc:'Second layer',locked:true},
+]});
+e.snapSettings={boxes:false,guides:false};
+e.select('front');
+dispatch(region('front'),'pointerdown',...at(.18,.14),{altKey:true});
+dispatch(e.viewport,'pointerup',...at(.18,.14),{altKey:true});
+assert.equal(e.selected,'back');
+assert.equal(e.state.boxes.length,2);
+const original=structuredClone(e.state.boxes);
+dispatch(region('back'),'pointerdown',...at(.18,.14),{altKey:true});
+dispatch(e.viewport,'pointermove',...at(.35,.31),{altKey:true});
+assert.equal(e.state.boxes.length,3);
+dispatch(e.viewport,'pointerup',...at(.39,.35),{altKey:true});
+const duplicate=e.box();
+assert.notEqual(duplicate.id,'back');
+assert.equal(duplicate.desc,'Second layer');
+assert.equal(duplicate.locked,false);
+near(duplicate.x,.36);
+near(duplicate.y,.32);
+assert.deepEqual(e.state.boxes.slice(1),original);
+e.undo();
+assert.deepEqual(e.state.boxes,original);
+e.redo();
+assert.equal(e.state.boxes[0].id,duplicate.id);
+e.undo();
+dispatch(region('front'),'pointerdown',...at(.14,.12),{altKey:true});
+dispatch(e.viewport,'pointermove',...at(.3,.3),{altKey:true});
+dispatch(e.viewport,'pointercancel',...at(.3,.3),{altKey:true});
+assert.deepEqual(e.state.boxes,original);
+e.load(afterClear);
 // Draw-through, guide dragging, undo and cleanup remain available.
 e.setTool('draw');draw(.1,.1,.3,.2);draw(.2,.15,.3,.2);assert.equal(e.state.boxes.length,2);dispatch(e.guides.rulers.y,'pointerdown',150,55);dispatch(e.viewport,'pointerup',...at(.5,.4));assert.equal(e.state.guides.length,2);e.setTool('select');e.select(e.state.boxes[0].id);const transform=e.stage.style.transform;e.focusText();assert.equal(e.stage.style.transform,transform);
 // Attached images set the canvas size. Loading a replacement must beat a stale response.

@@ -1,4 +1,4 @@
-// FontBox 3.0.3: self-contained frontend and embedded styles.
+// FontBox 3.0.4: self-contained frontend and embedded styles.
 
 // frontend/comfy.js
 import { app } from "../../scripts/app.js";
@@ -903,6 +903,10 @@ var el2 = (tag, cls, text) => {
   if (text !== void 0) n.textContent = text;
   return n;
 };
+var isTextField = (target) => {
+  var _a;
+  return (_a = target == null ? void 0 : target.matches) == null ? void 0 : _a.call(target, 'textarea,input:not([type]),input[type="text"]');
+};
 var copiedRegions = [];
 var BBoxEditor = class {
   constructor(host, { onChange = () => {
@@ -1002,6 +1006,11 @@ var BBoxEditor = class {
     document.addEventListener("pointerdown", this.documentPointer, true);
     for (const event of ["pointerdown", "pointermove", "pointerup", "mousedown", "mouseup", "click", "wheel", "dblclick", "focusin", "focusout"]) this.root.addEventListener(event, (e) => e.stopPropagation());
     this.root.addEventListener("keydown", (e) => this.keyDown(e));
+    for (const type of ["copy", "cut", "paste", "contextmenu"]) {
+      this.root.addEventListener(type, (event) => {
+        if (isTextField(event.target)) event.stopPropagation();
+      });
+    }
     this.observer = new ResizeObserver(() => this.fit());
     this.observer.observe(this.viewport);
     this.taskbarObserver = new ResizeObserver(() => {
@@ -1476,13 +1485,19 @@ var BBoxEditor = class {
     return { x: (e.clientX - r.left) * this.viewport.clientWidth / (r.width || 1), y: (e.clientY - r.top) * this.viewport.clientHeight / (r.height || 1) };
   }
   pointerDown(e) {
-    var _a, _b;
+    var _a, _b, _c, _d;
     if (this.taskbar.contains(e.target) || this.popupLayer.contains(e.target) || this.guides.pointerDown(e)) return;
     const raw = this.point(e, false), inImage = raw.x >= 0 && raw.x <= 1 && raw.y >= 0 && raw.y <= 1, inStage = this.stage.contains(e.target) || !!e.target.closest(".guide");
     if (e.button === 0 && e.altKey && inImage) {
       e.preventDefault();
       const hits = this.hits(raw);
-      if (hits.length) this.select(hits[(hits.findIndex((hit) => hit.id === this.selected) + 1) % hits.length].id);
+      if (!hits.length) return;
+      const hovered = (_a = e.target.closest(".box")) == null ? void 0 : _a.dataset.id;
+      const source = (_b = hits.find((hit) => hit.id === hovered)) != null ? _b : hits[0];
+      const next = hits[(hits.findIndex((hit) => hit.id === this.selected) + 1) % hits.length];
+      this.drag = { kind: "alt-region", id: source.id, cycleTo: next.id, start: raw, pointerId: e.pointerId };
+      this.stage.focus({ preventScroll: true });
+      this.viewport.setPointerCapture(e.pointerId);
       return;
     }
     if (e.button === 1 || e.button === 0 && this.tool === "pan") {
@@ -1496,7 +1511,7 @@ var BBoxEditor = class {
     if (e.button !== 0) return;
     this.closePopovers();
     this.toggleMenu(false);
-    const outer = e.target.closest(".box"), id = outer == null ? void 0 : outer.dataset.id, key = regionKey(id), handle = (_a = e.target.closest(".handle")) == null ? void 0 : _a.dataset.h;
+    const outer = e.target.closest(".box"), id = outer == null ? void 0 : outer.dataset.id, key = regionKey(id), handle = (_c = e.target.closest(".handle")) == null ? void 0 : _c.dataset.h;
     if (inImage && inStage && !handle && (this.tool === "draw" || e.ctrlKey || e.metaKey || e.shiftKey && !outer)) {
       e.preventDefault();
       const kind = e.shiftKey && !outer ? "marquee" : this.tool === "draw" ? "draw" : "modifier-draw";
@@ -1520,7 +1535,7 @@ var BBoxEditor = class {
     const already = this.selection.has(key), moveHandle = handle || e.target.closest(".tag") || e.target === outer;
     e.preventDefault();
     this.select(id, { preserve: already });
-    if (moveHandle && !((_b = this.box()) == null ? void 0 : _b.locked)) {
+    if (moveHandle && !((_d = this.box()) == null ? void 0 : _d.locked)) {
       this.checkpoint();
       const refs = this.selectedRegions().filter((ref) => !this.geometryFor(ref).locked).sort((a, b) => a.id === id ? -1 : b.id === id ? 1 : 0);
       const before = refs.map((ref) => ({ ...geometry(this.geometryFor(ref)), ...ref }));
@@ -1529,6 +1544,18 @@ var BBoxEditor = class {
       this.updateInteractionVisibility();
       this.viewport.setPointerCapture(e.pointerId);
     } else this.focusText();
+  }
+  startDuplicateMove(drag) {
+    const source = this.geometryFor(drag);
+    if (!source) return false;
+    this.checkpoint();
+    const [copy] = this.insertCopies([source], 0);
+    drag.kind = "move";
+    drag.refs = [{ id: copy.id }];
+    drag.before = [geometry(copy)];
+    const excluded = /* @__PURE__ */ new Set([regionKey(source.id), regionKey(copy.id)]);
+    drag.targets = targetsFor(regions(this.state.boxes), excluded, this.state.guides, this.snapSettings);
+    return true;
   }
   gridPoint(point) {
     const { gridSnap, gridSize } = this.state.appearance;
@@ -1563,6 +1590,9 @@ var BBoxEditor = class {
     }
     const rect = this.stage.getBoundingClientRect(), screen = { x: rect.width, y: rect.height };
     const dx = point.x - drag.start.x, dy = point.y - drag.start.y;
+    if (drag.kind === "alt-region") {
+      if (Math.hypot(dx * screen.x, dy * screen.y) < 4 || !this.startDuplicateMove(drag)) return;
+    }
     const { gridSnap, gridSize } = this.state.appearance;
     const targets = drag.kind === "move" && e.shiftKey ? { x: [], y: [] } : { x: [...drag.targets.x], y: [...drag.targets.y] };
     if (gridSnap && !(drag.kind === "move" && e.shiftKey)) {
@@ -1593,6 +1623,10 @@ var BBoxEditor = class {
     this.draft = null;
     if (drag.kind === "pan" || drag.kind === "taskbar") {
       this.guides.render();
+      return;
+    }
+    if (drag.kind === "alt-region") {
+      this.select(drag.cycleTo);
       return;
     }
     if (drag.kind === "guide" && drag.remove) this.state.guides = this.state.guides.filter((guide) => guide.id !== drag.id);
@@ -1677,21 +1711,25 @@ var BBoxEditor = class {
     this.changed();
     this.render();
   }
-  addCopies(regionsToCopy) {
-    if (!regionsToCopy.length) return;
-    this.checkpoint();
+  insertCopies(regionsToCopy, offset) {
     const copies = regionsToCopy.map((box) => ({
       ...clone(box),
       id: uid(),
       locked: false,
       nobbox: false,
-      x: clamp(box.x + 0.02, 0, 1 - box.w),
-      y: clamp(box.y + 0.02, 0, 1 - box.h)
+      x: clamp(box.x + offset, 0, 1 - box.w),
+      y: clamp(box.y + offset, 0, 1 - box.h)
     }));
     this.state.boxes.unshift(...copies);
     this.selectOwners(copies, copies[0].id);
     this.tool = "select";
     this.closePopovers();
+    return copies;
+  }
+  addCopies(regionsToCopy) {
+    if (!regionsToCopy.length) return;
+    this.checkpoint();
+    this.insertCopies(regionsToCopy, 0.02);
     this.changed();
     this.render();
   }
@@ -1722,7 +1760,7 @@ var BBoxEditor = class {
     this.restore(this.future.pop());
   }
   openLayers(event) {
-    if (this.popupLayer.contains(event.target) || this.taskbar.contains(event.target)) return;
+    if (isTextField(event.target) || this.popupLayer.contains(event.target) || this.taskbar.contains(event.target)) return;
     event.preventDefault();
     const x = event.clientX, y = event.clientY;
     this.togglePopover("layers", { getBoundingClientRect: () => ({ left: x, top: y, bottom: y }) });

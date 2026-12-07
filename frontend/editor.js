@@ -10,6 +10,8 @@ import {installPromptControls, drawCompositionGuide, renderPalette} from './prom
 const COLORS=['#79c8ff','#ffbd73','#bc9bff','#7ee0b8','#ff90b5'];
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
 
+const isTextField=target=>target?.matches?.('textarea,input:not([type]),input[type="text"]');
+
 let copiedRegions = [];
 export class BBoxEditor{
  constructor(host,{onChange=()=>{},dimensions=()=>[1024,1024],readScene=()=>({}),writeScene=()=>{},backgroundControls={},templates=null}={}){
@@ -27,6 +29,10 @@ export class BBoxEditor{
   this.taskbar.addEventListener('pointerdown',e=>e.stopPropagation());this.taskbar.addEventListener('wheel',e=>e.stopPropagation());this.popupLayer.addEventListener('pointerdown',e=>e.stopPropagation());this.popupLayer.addEventListener('wheel',e=>e.stopPropagation());
   this.documentPointer=e=>{const path=e.composedPath();if(!path.includes(this.root)){if(!this.drag&&this.selection.size)this.select(null);this.closePopovers();this.toggleMenu(false);return;}if(this.openPopover&&!path.includes(this.popovers[this.openPopover])&&!path.includes(this.popoverAnchor))this.closePopovers();if(!path.includes(this.menuWrap))this.toggleMenu(false);};document.addEventListener('pointerdown',this.documentPointer,true);
   for(const event of ['pointerdown','pointermove','pointerup','mousedown','mouseup','click','wheel','dblclick','focusin','focusout'])this.root.addEventListener(event,e=>e.stopPropagation());this.root.addEventListener('keydown',e=>this.keyDown(e));
+  // Keep native text clipboard events inside the editor. ComfyUI sees the shadow host as their target.
+  for(const type of ['copy','cut','paste','contextmenu']){
+   this.root.addEventListener(type,event=>{if(isTextField(event.target))event.stopPropagation();});
+  }
   this.observer=new ResizeObserver(()=>this.fit());this.observer.observe(this.viewport);this.taskbarObserver=new ResizeObserver(()=>{this.positionTaskbar();this.positionPopover();});this.taskbarObserver.observe(this.taskbar);this.render();
  }
  button(name,label,action,parent=this.toolbar,icon=name,withText=false){const b=el('button',withText?'menu-item':'icon');b.type='button';b.title=label;b.setAttribute('aria-label',label);b.innerHTML=svg(icon);if(withText)b.append(document.createTextNode(label));b.addEventListener('click',action);parent.append(b);this.buttons[name]=b;return b;}
@@ -227,8 +233,15 @@ export class BBoxEditor{
   if(this.taskbar.contains(e.target)||this.popupLayer.contains(e.target)||this.guides.pointerDown(e))return;
   const raw=this.point(e,false),inImage=raw.x>=0&&raw.x<=1&&raw.y>=0&&raw.y<=1,inStage=this.stage.contains(e.target)||!!e.target.closest('.guide');
   if(e.button===0&&e.altKey&&inImage){
-   e.preventDefault();const hits=this.hits(raw);
-   if(hits.length)this.select(hits[(hits.findIndex(hit=>hit.id===this.selected)+1)%hits.length].id);
+   e.preventDefault();
+   const hits=this.hits(raw);
+   if(!hits.length)return;
+   const hovered=e.target.closest('.box')?.dataset.id;
+   const source=hits.find(hit=>hit.id===hovered)??hits[0];
+   const next=hits[(hits.findIndex(hit=>hit.id===this.selected)+1)%hits.length];
+   this.drag={kind:'alt-region',id:source.id,cycleTo:next.id,start:raw,pointerId:e.pointerId};
+   this.stage.focus({preventScroll:true});
+   this.viewport.setPointerCapture(e.pointerId);
    return;
   }
   if(e.button===1||(e.button===0&&this.tool==='pan')){
@@ -260,6 +273,18 @@ export class BBoxEditor{
    this.updateInteractionVisibility();this.viewport.setPointerCapture(e.pointerId);
   }else this.focusText();
  }
+ startDuplicateMove(drag){
+  const source=this.geometryFor(drag);
+  if(!source)return false;
+  this.checkpoint();
+  const [copy]=this.insertCopies([source],0);
+  drag.kind='move';
+  drag.refs=[{id:copy.id}];
+  drag.before=[geometry(copy)];
+  const excluded=new Set([regionKey(source.id),regionKey(copy.id)]);
+  drag.targets=targetsFor(regions(this.state.boxes),excluded,this.state.guides,this.snapSettings);
+  return true;
+ }
  gridPoint(point){
   const {gridSnap,gridSize}=this.state.appearance;
   return gridSnap?{x:Math.round(point.x*gridSize)/gridSize,y:Math.round(point.y*gridSize)/gridSize}:point;
@@ -278,6 +303,9 @@ export class BBoxEditor{
   }
   const rect=this.stage.getBoundingClientRect(),screen={x:rect.width,y:rect.height};
   const dx=point.x-drag.start.x,dy=point.y-drag.start.y;
+  if(drag.kind==='alt-region'){
+   if(Math.hypot(dx*screen.x,dy*screen.y)<4||!this.startDuplicateMove(drag))return;
+  }
   const {gridSnap,gridSize}=this.state.appearance;
   const targets=drag.kind==='move'&&e.shiftKey?{x:[],y:[]}:{x:[...drag.targets.x],y:[...drag.targets.y]};
   if(gridSnap&&!(drag.kind==='move'&&e.shiftKey)){
@@ -300,6 +328,7 @@ export class BBoxEditor{
   if(this.viewport.hasPointerCapture(e.pointerId))this.viewport.releasePointerCapture(e.pointerId);
   this.viewport.classList.remove('panning');this.taskbar.classList.remove('dragging');this.snapIndicators=[];this.draft?.remove();this.draft=null;
   if(drag.kind==='pan'||drag.kind==='taskbar'){this.guides.render();return;}
+  if(drag.kind==='alt-region'){this.select(drag.cycleTo);return;}
   if(drag.kind==='guide'&&drag.remove)this.state.guides=this.state.guides.filter(guide=>guide.id!==drag.id);
   if(drag.kind==='marquee'){
    const {x,y,w,h}=drag.box;
@@ -329,12 +358,18 @@ export class BBoxEditor{
  clearBoxes(){if(this.drag)this.cancelDrag();if(!this.state.boxes.length)return;this.checkpoint();this.state.boxes=[];this.selection.clear();this.selected=null;this.closePopovers();this.changed();this.render();}
  clearCaption(){this.checkpoint();this.state.boxes=[];this.state.style_palette=[];this.writeScene({background:'',high_level_description:'',aesthetics:'',lighting:'',medium:'',style:{style:'none'}});this.selectOwners([]);this.changed();this.render();}
  toggleLock(boxes=this.selectedBoxes()){if(!boxes.length)return;this.checkpoint();const locked=!boxes.every(box=>box.locked);for(const box of boxes)box.locked=locked;this.changed();this.render();}
+ insertCopies(regionsToCopy,offset){
+  const copies=regionsToCopy.map(box=>({...clone(box),id:uid(),locked:false,nobbox:false,
+      x:clamp(box.x+offset,0,1-box.w),y:clamp(box.y+offset,0,1-box.h)}));
+  this.state.boxes.unshift(...copies);
+  this.selectOwners(copies,copies[0].id);this.tool='select';this.closePopovers();
+  return copies;
+ }
  addCopies(regionsToCopy){
   if(!regionsToCopy.length)return;
   this.checkpoint();
-  const copies=regionsToCopy.map(box=>({...clone(box),id:uid(),locked:false,nobbox:false,
-      x:clamp(box.x+.02,0,1-box.w),y:clamp(box.y+.02,0,1-box.h)}));
-  this.state.boxes.unshift(...copies);this.selectOwners(copies,copies[0].id);this.tool='select';this.closePopovers();this.changed();this.render();
+  this.insertCopies(regionsToCopy,.02);
+  this.changed();this.render();
  }
  cloneSelected(){if(this.drag)this.cancelDrag();this.addCopies(this.selectedBoxes());}
  restore(snapshot){
@@ -346,7 +381,7 @@ export class BBoxEditor{
  undo(){if(!this.past.length)return;this.future.push(this.snapshot());this.restore(this.past.pop());}
  redo(){if(!this.future.length)return;this.past.push(this.snapshot());this.restore(this.future.pop());}
  openLayers(event){
-  if(this.popupLayer.contains(event.target)||this.taskbar.contains(event.target))return;
+  if(isTextField(event.target)||this.popupLayer.contains(event.target)||this.taskbar.contains(event.target))return;
   event.preventDefault();
   const x=event.clientX,y=event.clientY;
   this.togglePopover('layers',{getBoundingClientRect:()=>({left:x,top:y,bottom:y})});
