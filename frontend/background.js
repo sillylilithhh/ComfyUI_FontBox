@@ -29,7 +29,7 @@ const nodeClass=node=>node?.comfyClass||node?.type||"";
 
 export function resolveBackground(node,app,api) {
     let graph=node.graph||app.graph||app.rootGraph;
-    const input=node.inputs?.find(input=>input.name==="background");
+    const input=node.inputs?.find(input=>input.name==="image");
     if(input?.link==null)return {key:"disconnected",connected:false,url:null};
     let link=getLink(graph,input.link),source,slot=0;
     const seen=new Set();

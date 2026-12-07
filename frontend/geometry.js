@@ -1,6 +1,6 @@
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 export const regionKey=(id,part='target')=>`${id}|${part}`;
-export function regions(boxes){return boxes.flatMap(b=>(b.action==='move'?[{id:b.id,part:'source',g:b.src},{id:b.id,part:'target',g:b}]:[{id:b.id,part:'target',g:b}]).filter(r=>r.g).map(r=>({...r,key:regionKey(r.id,r.part)})));}
+export function regions(boxes){return boxes.map(box=>({id:box.id,part:'target',g:box,key:regionKey(box.id)}));}
 export function targetsFor(all,selected,guides,settings){
  const result={x:[],y:[]};
  if(settings.guides)for(const g of guides)result[g.axis].push({axis:g.axis,position:g.position,kind:'guide',id:g.id});

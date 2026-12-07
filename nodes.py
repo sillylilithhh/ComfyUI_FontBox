@@ -1,189 +1,122 @@
 import json
-import math
 
 import numpy as np
 import torch
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 
-from .model import EMPTY_STATE, outputs, resolve_state, instruction, complete_prompt, elements as edit_rows, assign_ids, incoming_boxes
-from .aspect import fit_box_aspect
+from comfy_api.latest import io, ui
 
+from .model import assemble_caption, bbox_edges, caption_boxes, dump_caption, layout_from_pixels, load_caption, parse_state, pixel_boxes
 
-class AnyInput(str):
-    """Standard ComfyUI wildcard socket; the parser validates the actual value."""
-    def __ne__(self, other):
-        return False
+EDITOR = io.Custom("FONTBOX_IDEOGRAM_EDITOR")
+REGION_COLORS = ("#79c8ff", "#ffbd73", "#bc9bff", "#7ee0b8", "#ff90b5")
 
 
-def _font(size):
+def first_frame(image):
+    frame = image[0].detach().cpu().float().numpy()
+    if frame.shape[-1] == 1:
+        frame = np.repeat(frame, 3, axis=-1)
+    pixels = (np.clip(frame, 0, 1) * 255).astype(np.uint8)
+    return Image.fromarray(pixels).convert("RGB")
+
+
+def render_preview(boxes, width, height, reference, brightness):
+    base = reference.resize((width, height), Image.Resampling.LANCZOS) if reference else Image.new("RGB", (width, height), "#2b2c2f")
+    base = ImageEnhance.Brightness(base).enhance(brightness / 100)
+    font_size = max(11, min(32, round(height / 55)))
     try:
-        return ImageFont.truetype("DejaVuSans.ttf", size)
+        font = ImageFont.truetype("DejaVuSans.ttf", font_size)
     except OSError:
-        try:
-            return ImageFont.load_default(size=size)
-        except TypeError:
-            return ImageFont.load_default()
+        font = ImageFont.load_default()
+
+    for index in range(len(boxes) - 1, -1, -1):
+        box = boxes[index]
+        if box["nobbox"]:
+            continue
+        top, left, bottom, right = bbox_edges(box, width, height)
+        w, h = right - left, bottom - top
+        if w <= 0 or h <= 0:
+            continue
+        color = box["palette"][0] if box["palette"] else REGION_COLORS[index % len(REGION_COLORS)]
+        region = base.crop((left, top, right, bottom))
+        region = Image.blend(region, Image.new("RGB", (w, h), color), 0.16)
+        draw = ImageDraw.Draw(region)
+        draw.rectangle((0, 0, w - 1, h - 1), outline=color, width=max(1, width // 500))
+        label = box["text"] if box["type"] == "text" and box["text"] else box["desc"]
+        for row, line in enumerate(label.splitlines()):
+            y = 3 + row * (font_size + 3)
+            if y >= h:
+                break
+            draw.text((4, y), line, font=font, fill="white", stroke_width=1, stroke_fill="black")
+        base.paste(region, (left, top))
+    return torch.from_numpy(np.asarray(base, dtype=np.float32)[None, ...] / 255)
 
 
-def render_arrays(box_frames, backgrounds):
-    """Return a full-canvas binary union mask and RGB preview for every frame."""
-    batch, height, width, _ = backgrounds.shape
-    mask = np.zeros((batch, height, width), dtype=np.float32)
-    previews = []
-    font = _font(max(12, min(32, round(height / 55))))
-    colors = ["#79c8ff", "#ffbd73", "#bc9bff", "#7ee0b8", "#ff90b5"]
-    identities = list(dict.fromkeys(b["metadata"].get("id", f"legacy-{i}") for i, b in enumerate(box_frames[0] if box_frames else [])))
-    for background in backgrounds:
-        image = Image.fromarray(np.uint8(np.clip(background, 0, 1) * 255), "RGB")
-        draw = ImageDraw.Draw(image)
-        for i, box in enumerate(box_frames[0] if box_frames else []):
-            x, y, w, h = [box[k] for k in ("x", "y", "width", "height")]
-            mask[:, y:y+h, x:x+w] = 1.0
-            color = colors[identities.index(box["metadata"].get("id", f"legacy-{i}")) % len(colors)]
-            if box["metadata"].get("part") == "source":
-                for start in range(0, w, 10):
-                    for yy in (y, y+h-1):
-                        draw.line((x+start, yy, x+min(start+5, w-1), yy), fill=color, width=2)
-                for start in range(0, h, 10):
-                    for xx in (x, x+w-1):
-                        draw.line((xx, y+start, xx, y+min(start+5, h-1)), fill=color, width=2)
-            else:
-                draw.rectangle((x, y, x+w-1, y+h-1), outline=color, width=max(1, width // 500))
-            body = str(box["metadata"]["desc"])
-            # Clip labels to the box; very small boxes still get an outline.
-            if w > 12 and h > 12:
-                label = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-                ld = ImageDraw.Draw(label)
-                line, lines = "", []
-                for char in body:
-                    if char == "\n" or (line and ld.textlength(line + char, font=font) > w - 8):
-                        lines.append(line)
-                        line = "" if char == "\n" else char
-                    else:
-                        line += char
-                lines.append(line)
-                step = getattr(font, "size", 14) + 4
-                for j, line in enumerate(lines[:max(1, h // step)]):
-                    ld.text((4, 2+j*step), line, font=font, fill="white", stroke_width=1,
-                            stroke_fill="black")
-                image.paste(label, (x, y), label)
-        pairs = {}
-        for b in box_frames[0] if box_frames else []:
-            if b["metadata"].get("action") == "move":
-                pairs.setdefault(b["metadata"]["id"], {})[b["metadata"].get("part")] = b
-        for pair in pairs.values():
-            if "source" not in pair or "target" not in pair:
-                continue
-            a, b = pair["source"], pair["target"]
-            start = (a["x"]+a["width"]/2, a["y"]+a["height"]/2)
-            end = (b["x"]+b["width"]/2, b["y"]+b["height"]/2)
-            angle = math.atan2(end[1]-start[1], end[0]-start[0])
-            draw.line((start, end), fill="#79c8ff", width=2)
-            draw.polygon((end, (end[0]-8*math.cos(angle-.5), end[1]-8*math.sin(angle-.5)),
-                          (end[0]-8*math.cos(angle+.5), end[1]-8*math.sin(angle+.5))), fill="#79c8ff")
-        previews.append(np.asarray(image, dtype=np.float32) / 255.0)
-    return mask, np.stack(previews)
-
-
-class FontBox:
+class FontBoxIdeogram4(io.ComfyNode):
     @classmethod
-    def INPUT_TYPES(cls):
-        return {"required": {
-            "width": ("INT", {"default": 1024, "min": 64, "max": 16384, "step": 1,
-                              "tooltip": "Canvas width without a background. Background dimensions take priority."}),
-            "height": ("INT", {"default": 1024, "min": 64, "max": 16384, "step": 1}),
-            "editor_state": ("LORA_BBOX_EDITOR", {"default": json.dumps(EMPTY_STATE)}),
-        }, "optional": {
-            "background": ("IMAGE",),
-            "bboxes": (AnyInput("*"), {"tooltip": "Native BOUNDING_BOX, ARRAY elements, or JSON string. Queue once to synchronize."}),
-        }}
+    def define_schema(cls):
+        return io.Schema(
+            node_id="FontBoxIdeogram4",
+            display_name="FontBox · Ideogram 4 Prompt Builder",
+            category="FontBox",
+            search_aliases=["ideogram", "caption", "bbox", "prompt builder", "json prompt"],
+            description="Build an Ideogram 4 JSON caption with FontBox's visual layout editor.",
+            is_output_node=True,
+            inputs=[
+                io.Int.Input("width", default=1024, min=64, max=16384, step=16),
+                io.Int.Input("height", default=1024, min=64, max=16384, step=16),
+                io.String.Input("high_level_description", default="", multiline=True),
+                io.String.Input("background", default="", multiline=True),
+                io.DynamicCombo.Input("style", options=[
+                    io.DynamicCombo.Option("none", []),
+                    io.DynamicCombo.Option("photo", [io.String.Input("photo", default="")]),
+                    io.DynamicCombo.Option("art_style", [io.String.Input("art_style", default="")]),
+                ]),
+                io.String.Input("aesthetics", default=""),
+                io.String.Input("lighting", default=""),
+                io.String.Input("medium", default=""),
+                io.Combo.Input("import_mode", options=["when empty", "always"], default="when empty"),
+                io.Image.Input("image", optional=True, tooltip="Optional reference for the editor and preview."),
+                io.String.Input("import_json", default="", optional=True, force_input=True),
+                io.BoundingBox.Input("bboxes", optional=True, force_input=True, socketless=False),
+                EDITOR.Input("editor_state", optional=True, extra_dict={"default": "{}"}),
+            ],
+            outputs=[
+                io.String.Output(display_name="prompt"),
+                io.Image.Output(display_name="preview"),
+                io.BoundingBox.Output(display_name="bboxes"),
+                io.Int.Output(display_name="width"),
+                io.Int.Output(display_name="height"),
+            ],
+        )
 
-    RETURN_TYPES = ("ARRAY", "BOUNDING_BOX", "MASK", "IMAGE", "STRING", "STRING", "STRING")
-    RETURN_NAMES = ("elements", "bbox", "mask", "preview", "prompt", "instruction", "elements_json")
-    FUNCTION = "execute"
-    CATEGORY = "FontBox"
-    DESCRIPTION = "Draw FLUX 3 text-edit regions and compile instructions, editing rows, masks and previews."
-    OUTPUT_NODE = True
-
-    def execute(self, width=1024, height=1024, editor_state=None, background=None, bboxes=None):
-        if background is not None:
-            if background.ndim != 4 or background.shape[0] < 1 or background.shape[-1] not in (1, 3, 4):
-                raise ValueError("background must be a nonempty ComfyUI IMAGE batch (BHWC).")
-            height, width = int(background.shape[1]), int(background.shape[2])
-            array = background.detach().cpu().float().numpy()
-            if array.shape[-1] == 1:
-                array = np.repeat(array, 3, axis=-1)
-            elif array.shape[-1] == 4:
-                array = array[..., :3] * array[..., 3:4] + (1-array[..., 3:4])
-        else:
-            width, height = int(width), int(height)
-            if not (64 <= width <= 16384 and 64 <= height <= 16384):
-                raise ValueError("Canvas width and height must be between 64 and 16384.")
-            array = np.full((1, height, width, 3), 0.16, dtype=np.float32)
-        state = resolve_state(editor_state, bboxes, width, height)
-        elements, pixels = outputs(state["boxes"], width, height)
-        mask, preview = render_arrays(pixels, array)
-        ui = {"lora_bbox_state": [state], "lora_bbox_dims": [width, height],
-              "background_images": []}
-        if background is not None:
-            # Use ComfyUI's own temporary image writer and authenticated /view API.
-            from nodes import PreviewImage
-            ui["background_images"] = PreviewImage().save_images(
-                torch.from_numpy(np.ascontiguousarray(array[:1])), "lora_bbox_background"
-            )["ui"]["images"]
-        text = instruction(state["boxes"])
-        return {"ui": ui, "result": (elements, pixels, torch.from_numpy(mask), torch.from_numpy(preview),
-                                     complete_prompt(text, elements), text, json.dumps(elements, ensure_ascii=False, indent=2))}
-
-
-class FontBoxFitBoxAspect:
     @classmethod
-    def INPUT_TYPES(cls):
-        return {"required": {
-            "elements": (AnyInput("*"), {"tooltip": "Connect FontBox elements, or supply an elements JSON string."}),
-            "image": ("IMAGE", {"tooltip": "Image whose width-to-height ratio the boxes should match. Only its dimensions are used."}),
-            "canvas_width": ("INT", {"default": 1024, "min": 1, "max": 16384,
-                                      "tooltip": "Original FontBox canvas width. The optional canvas image overrides this."}),
-            "canvas_height": ("INT", {"default": 1024, "min": 1, "max": 16384,
-                                       "tooltip": "Original FontBox canvas height. The optional canvas image overrides this."}),
-        }, "optional": {
-            "canvas": ("IMAGE", {"tooltip": "Original FontBox background. Supplies the original dimensions and the preview background."}),
-            "instruction": ("STRING", {"forceInput": True}),
-        }}
+    def execute(cls, width, height, background="", style=None, high_level_description="",
+                aesthetics="", lighting="", medium="", import_mode="when empty", image=None,
+                import_json="", bboxes=None, editor_state=None):
+        state = parse_state(editor_state)
+        metadata = {"fontbox_dims": [width, height], "fontbox_revision": [state["revision"]], "background_images": []}
+        if not state["boxes"] and bboxes:
+            state["boxes"] = layout_from_pixels(bboxes, width, height)
+            if state["boxes"]:
+                metadata["fontbox_boxes"] = [json.dumps(state["boxes"])]
 
-    RETURN_TYPES = ("ARRAY", "BOUNDING_BOX", "MASK", "IMAGE", "STRING", "STRING")
-    RETURN_NAMES = ("elements", "bbox", "mask", "preview", "elements_json", "prompt")
-    FUNCTION = "execute"
-    CATEGORY = "FontBox"
-    DESCRIPTION = ("Keep each element's top-left corner and width; adjust its height to match the input image's aspect ratio. "
-                   "Coordinates stay relative to the original canvas. Bottom overflow is clipped; prompts are preserved.")
-
-    def execute(self, elements, image, canvas_width=1024, canvas_height=1024, canvas=None, instruction=""):
-        def validate_image(value, name):
-            if value.ndim != 4 or min(value.shape[:3]) < 1 or value.shape[-1] not in (1, 3, 4):
-                raise ValueError(f"{name} must be a nonempty ComfyUI IMAGE batch (BHWC).")
-
-        validate_image(image, "image")
-        if canvas is not None:
-            validate_image(canvas, "canvas")
-            canvas_height, canvas_width = int(canvas.shape[1]), int(canvas.shape[2])
-            array = canvas.detach().cpu().float().numpy()
-            if array.shape[-1] == 1:
-                array = np.repeat(array, 3, axis=-1)
-            elif array.shape[-1] == 4:
-                array = array[..., :3] * array[..., 3:4] + (1-array[..., 3:4])
+        imported = load_caption(import_json)
+        if imported is not None and (import_mode == "always" or not state["boxes"]):
+            caption = imported
+            state["boxes"] = caption_boxes(caption)
+            metadata.pop("fontbox_boxes", None)
+            metadata["fontbox_caption"] = [dump_caption(caption)]
         else:
-            canvas_width, canvas_height = int(canvas_width), int(canvas_height)
-            if not (1 <= canvas_width <= 16384 and 1 <= canvas_height <= 16384):
-                raise ValueError("Canvas width and height must be between 1 and 16384.")
-            array = np.full((1, canvas_height, canvas_width, 3), 0.16, dtype=np.float32)
-        fitted, pixels = fit_box_aspect(elements, int(image.shape[2]), int(image.shape[1]),
-                                       canvas_width, canvas_height)
-        mask, preview = render_arrays(pixels, array)
-        rows = fitted if fitted and "tgt_bbox" in fitted[0] else edit_rows(assign_ids({"boxes": incoming_boxes(fitted, canvas_width, canvas_height)})["boxes"])
-        return (fitted, pixels, torch.from_numpy(mask), torch.from_numpy(preview),
-                json.dumps(fitted, ensure_ascii=False, indent=2), complete_prompt(instruction or "In <ref_image_0>, apply the edits described by the rows.", rows))
+            caption = assemble_caption(state, width, height, background, high_level_description, style or {},
+                                       aesthetics, lighting, medium)
+            if import_json and imported is None:
+                metadata["fontbox_notice"] = ["The wired input did not contain a valid Ideogram 4 caption. Used the editor caption."]
 
-
-# Compatibility for scripts that imported the previous Python class directly.
-LoRABoundingBoxEditor = FontBox
+        reference = first_frame(image) if image is not None else None
+        preview = render_preview(state["boxes"], width, height, reference, state["brightness"])
+        if reference is not None:
+            reference_tensor = torch.from_numpy(np.asarray(reference, dtype=np.float32)[None, ...] / 255)
+            metadata["background_images"] = ui.PreviewImage(reference_tensor).as_dict()["images"]
+        return io.NodeOutput(dump_caption(caption, state["format"] == "pretty"), preview,
+                             pixel_boxes(state["boxes"], width, height), width, height, ui=metadata)

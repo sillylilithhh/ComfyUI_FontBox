@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import {completePrompt,elements,instruction,description,PRESERVE} from '../frontend/model.js';
 const {Window}=await import(process.env.HAPPY_DOM_PATH||'happy-dom');const window=new Window({url:'http://localhost/'});
 for(const key of ['document','Image','Event','PointerEvent','KeyboardEvent','WheelEvent','ResizeObserver','HTMLElement'])globalThis[key]=window[key];globalThis.requestAnimationFrame=fn=>setTimeout(fn,0);
 let graphScale=1;const captured=new Set();
@@ -17,19 +16,22 @@ const region=(id,part='target')=>[...e.layer.children].find(n=>n.dataset.id===id
 const draw=(x,y,w,h)=>{dispatch(e.stage,'pointerdown',...at(x,y));dispatch(e.viewport,'pointermove',...at(x+w,y+h));dispatch(e.viewport,'pointerup',...at(x+w,y+h));};
 const type=(field,value)=>{field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));};
 const near=(a,b)=>assert(Math.abs(a-b)<1e-9,`${a} != ${b}`);
-const initial={version:2,boxes:[{id:'a',x:.1,y:.1,w:.2,h:.1,mode:'change',source:'Before',replacement:'After',align:'left'},{id:'b',x:.45,y:.4,w:.1,h:.2,content:'Second'},{id:'c',x:.8,y:.1,w:.15,h:.1,content:'Third'}]};
-e.load(initial);e.setTool('select');e.select('a');assert(!e.taskbar.hidden);assert(e.taskbar.contains(e.buttons.cloneBox));assert(!e.toolbar.contains(e.buttons.cloneBox));assert.equal(e.buttons.cloneBox.nextElementSibling,e.buttons.trash);assert.equal(e.buttons.resetTaskbar.nextElementSibling,e.buttons.addPrompt);
-// Group popovers expose the requested tools, arrows and active/disabled state.
-for(const [group,options]of [['text',['plain','change']],['transform',['move','size','vertical','tracking']],['align',['left','center','right']]]){const b=e.buttons[group+'Group'];assert(b.querySelector('.dropdown-arrow'));b.click();assert.equal(e.openPopover,group);assert(!e.popovers[group].hidden);for(const name of options)assert(e.popovers[group].contains(e.buttons[name]));e.closePopovers();}
-e.buttons.textGroup.click();e.buttons.plain.click();assert.equal(e.box().mode,'plain');assert.equal(e.openPopover,null);e.buttons.transformGroup.click();e.buttons.vertical.click();assert.equal(e.box().mode,'vertical');assert(e.buttons.alignGroup.disabled);assert(e.buttons.left.disabled);e.buttons.textGroup.click();e.buttons.change.click();assert(!e.buttons.alignGroup.disabled);
-// Hidden labels also hide every inner field, while the settings strip remains editable.
-e.buttons.labels.click();assert(e.labelsHidden);assert([...e.layer.querySelectorAll('.body,.tag')].every(n=>n.hidden));assert(e.inspector.querySelector('textarea'));type(e.inspector.querySelector('[data-key="replacement"]'),'Hidden but editable');assert.equal(e.box().replacement,'Hidden but editable');e.buttons.labels.click();assert(!region('a').querySelector('.body').hidden);
-// Extra instructions are primary-object-specific and sit directly after that instruction.
-e.buttons.addPrompt.click();assert.equal(e.openPopover,'extra');assert.equal(e.shadow.activeElement,e.extraField);dispatch(e.extraField,'pointerdown',200,150);assert.equal(e.selected,'a');assert.equal(e.openPopover,'extra');const extra='Use condensed letters.\nDo not add a shadow!';type(e.extraField,extra);assert.equal(e.box().extra_instruction,extra);assert(e.buttons.addPrompt.classList.contains('active'));let text=instruction(e.state.boxes);assert(text.includes(description(e.state.boxes[0])+' '+extra+' '+description(e.state.boxes[1])));assert(!JSON.stringify(elements(e.state.boxes)).includes('condensed'));assert(text.endsWith(PRESERVE));e.extraField.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(e.openPopover,null);assert.equal(e.shadow.activeElement,e.buttons.addPrompt);assert(e.buttons.addPrompt.classList.contains('active'));
-const saved=e.serialize();e.load(saved);e.setTool('select');e.select('a');assert.equal(e.box().extra_instruction,extra);
+const initial={boxes:[{id:'a',x:.1,y:.1,w:.2,h:.1,type:'text',text:'After',desc:'A headline'},{id:'b',x:.45,y:.4,w:.1,h:.2,desc:'Second'},{id:'c',x:.8,y:.1,w:.15,h:.1,desc:'Third'}]};
+e.load(initial);e.setTool('select');e.select('a');
+assert(!e.taskbar.hidden);assert(e.taskbar.contains(e.buttons.cloneBox));assert(!e.toolbar.contains(e.buttons.cloneBox));
+assert.equal(e.buttons.cloneBox.nextElementSibling,e.buttons.trash);
+e.buttons.object.click();assert.equal(e.box().type,'obj');assert.equal(e.inspector.querySelector('[data-key="text"]'),null);
+e.buttons.plain.click();assert.equal(e.box().type,'text');assert.equal(e.inspector.querySelector('[data-key="text"]').value,'After');
+e.buttons.labels.click();assert(e.labelsHidden);assert([...e.layer.querySelectorAll('.body,.tag')].every(n=>n.hidden));
+type(e.inspector.querySelector('[data-key="text"]'),'Hidden but editable');assert.equal(e.box().text,'Hidden but editable');
+e.buttons.labels.click();assert(!region('a').querySelector('.body').hidden);
+e.buttons.palette.click();assert.equal(e.openPopover,'regionPalette');
+const palette=e.popovers.regionPalette;type(palette.querySelector('[aria-label="Hex color"]'),'#ABCDEF');
+palette.querySelector('button').click();assert.deepEqual(e.box().palette,['#ABCDEF']);
+e.closePopovers();
 // Ctrl/Shift clicks select/toggle regions; moving and resizing apply common deltas.
 e.snapSettings={boxes:false,guides:false};
-dispatch(region('b'),'pointerdown',...at(.45,.4),{ctrlKey:true});assert.equal(e.selection.size,2);assert.equal(e.selected,'b');const before=e.state.boxes.slice(0,2).map(b=>({...b}));dispatch(region('b'),'pointerdown',...at(.45,.4));dispatch(e.viewport,'pointermove',...at(.5,.43));assert(e.taskbar.hidden);assert([...e.layer.querySelectorAll('.handle')].every(n=>n.hidden));assert(region('a').querySelector('.body').hidden);assert(region('b').querySelector('.body').hidden);dispatch(e.viewport,'pointerup',...at(.5,.43));near(e.state.boxes[0].x-before[0].x,.05);near(e.state.boxes[1].x-before[1].x,.05);near(e.state.boxes[0].y-before[0].y,.03);near(e.state.boxes[1].y-before[1].y,.03);
+dispatch(region('b'),'pointerdown',...at(.45,.4),{ctrlKey:true});dispatch(e.viewport,'pointerup',...at(.45,.4),{ctrlKey:true});assert.equal(e.selection.size,2);assert.equal(e.selected,'b');const before=e.state.boxes.slice(0,2).map(b=>({...b}));dispatch(region('b'),'pointerdown',...at(.45,.4));dispatch(e.viewport,'pointermove',...at(.5,.43));assert(e.taskbar.hidden);assert([...e.layer.querySelectorAll('.handle')].every(n=>n.hidden));assert(region('a').querySelector('.body').hidden);assert(region('b').querySelector('.body').hidden);dispatch(e.viewport,'pointerup',...at(.5,.43));near(e.state.boxes[0].x-before[0].x,.05);near(e.state.boxes[1].x-before[1].x,.05);near(e.state.boxes[0].y-before[0].y,.03);near(e.state.boxes[1].y-before[1].y,.03);
 const widths=e.state.boxes.slice(0,2).map(b=>b.w),primary=e.box();dispatch(region('b').querySelector('[data-h="e"]'),'pointerdown',...at(primary.x+primary.w,primary.y+primary.h/2));dispatch(e.viewport,'pointerup',...at(primary.x+primary.w+.04,primary.y+primary.h/2));near(e.state.boxes[0].w-widths[0],.04);near(e.state.boxes[1].w-widths[1],.04);
 const ratios=e.state.boxes.slice(0,2).map(b=>b.w/b.h),scaleBefore=e.state.boxes.slice(0,2).map(b=>b.w),p={...e.box()};dispatch(region('b').querySelector('[data-h="se"]'),'pointerdown',...at(p.x+p.w,p.y+p.h),{shiftKey:true});dispatch(e.viewport,'pointerup',...at(p.x+p.w+.03,p.y+p.h+.02),{shiftKey:true});near(e.state.boxes[0].w/e.state.boxes[0].h,ratios[0]);near(e.state.boxes[1].w/e.state.boxes[1].h,ratios[1]);near(e.state.boxes[0].w/scaleBefore[0],e.state.boxes[1].w/scaleBefore[1]);
 dispatch(region('a'),'pointerdown',...at(e.state.boxes[0].x,e.state.boxes[0].y),{shiftKey:true});assert.equal(e.selection.size,1);assert.equal(e.selected,'b');
@@ -42,16 +44,19 @@ e.state.boxes[0].w=.2;e.render();e.snapSettings={guides:false,boxes:true};dispat
 e.state.boxes[0].w=.2;e.render();e.snapSettings={guides:false,boxes:false};dispatch(region('a').querySelector('[data-h="e"]'),'pointerdown',...at(.3,.15));dispatch(e.viewport,'pointerup',...at(.695,.15));near(e.box().x+e.box().w,.695);
 // Aspect locking still holds while a resize snaps to a guide, including graph zoom.
 e.state.boxes[0].w=.2;e.render();e.snapSettings={guides:true,boxes:false};graphScale=.5;const ratio=e.box().w/e.box().h;dispatch(region('a').querySelector('[data-h="se"]'),'pointerdown',...at(.3,.2),{shiftKey:true});dispatch(e.viewport,'pointerup',...at(.497,.3),{shiftKey:true});near(e.box().w/e.box().h,ratio);near(e.box().x+e.box().w,.5);graphScale=1;
-// Paired source/target edits, clone/clear, compact IDs and extra instructions survive.
-e.chooseMode('move');assert.equal(e.layer.children.length,3);const source={...e.box().src};e.inspector.querySelector('button[aria-label="Draw target box"]').click();draw(.6,.5,.2,.1);assert.deepEqual(e.box().src,source);assert(e.arrows.querySelector('path'));const owner=e.selected;e.buttons.cloneBox.click();assert.equal(e.state.boxes.length,3);assert.equal(e.box().object_id,'obj_4');e.buttons.trash.click();assert.equal(e.state.next_object_id,4);e.select(owner);e.buttons.addPrompt.click();type(e.extraField,'Keep the edges crisp.');e.closePopovers();const serialized=e.serialize();e.load(serialized);e.select(owner);assert.equal(e.box().extra_instruction,'Keep the edges crisp.');assert(completePrompt(e.state.boxes).includes('Keep the edges crisp.'));
-// Source and target can be selected together and share the same drag delta.
-e.snapSettings={boxes:false,guides:false};const originalSource={...e.box().src},originalTarget={...e.box()};
-dispatch(region(owner,'source'),'pointerdown',...at(originalSource.x,originalSource.y),{ctrlKey:true});assert.equal(e.selection.size,2);
-dispatch(region(owner,'source'),'pointerdown',...at(originalSource.x,originalSource.y));dispatch(e.viewport,'pointerup',...at(originalSource.x+.02,originalSource.y+.01));
-near(e.box().src.x-originalSource.x,.02);near(e.box().x-originalTarget.x,.02);near(e.box().src.y-originalSource.y,.01);near(e.box().y-originalTarget.y,.01);
-e.buttons.clearBoxes.click();assert.equal(e.state.next_object_id,2);assert.equal(e.selection.size,0);assert.equal(e.state.guides.length,1);e.undo();assert.equal(e.state.boxes.length,2);e.redo();assert.equal(e.state.boxes.length,0);
+// Coordinate edits, locking, layer order and undo affect the actual caption.
+let coord=e.inspector.querySelector('[aria-label="Region bounds (0–1000)"]');
+coord.value='100, 300, 300, 600';coord.dispatchEvent(new Event('change',{bubbles:true}));
+assert.deepEqual(e.captionData().compositional_deconstruction.elements[0].bbox,[100,300,300,600]);
+e.buttons.lock.click();assert(e.box().locked);assert(e.buttons.trash.disabled);
+e.buttons.lock.click();e.reorderLayer('a',1);
+assert.equal(e.state.boxes[1].id,'a');e.undo();assert.equal(e.state.boxes[0].id,'a');
+e.select('a');e.buttons.cloneBox.click();assert.equal(e.state.boxes.length,3);
+e.buttons.trash.click();assert.equal(e.state.boxes.length,2);
+e.buttons.clearBoxes.click();assert.equal(e.state.boxes.length,0);assert.equal(e.state.guides.length,1);
+e.undo();assert.equal(e.state.boxes.length,2);e.redo();assert.equal(e.state.boxes.length,0);
 // Draw-through, guide dragging, undo and cleanup remain available.
 e.setTool('draw');draw(.1,.1,.3,.2);draw(.2,.15,.3,.2);assert.equal(e.state.boxes.length,2);dispatch(e.guides.rulers.y,'pointerdown',150,55);dispatch(e.viewport,'pointerup',...at(.5,.4));assert.equal(e.state.guides.length,2);e.setTool('select');e.select(e.state.boxes[0].id);const transform=e.stage.style.transform;e.focusText();assert.equal(e.stage.style.transform,transform);
 // The immediate background path still rejects stale image loads and preserves layout.
 const OriginalImage=globalThis.Image,probes=[];globalThis.Image=class{constructor(){probes.push(this);}finish(w,h){this.naturalWidth=w;this.naturalHeight=h;this.onload?.();}};
-const oldLoad=e.setBackground('old.png'),newLoad=e.setBackground('new.png');probes[1].finish(900,900);probes[0].finish(1200,800);assert.equal(await newLoad,true);assert.equal(await oldLoad,false);assert.equal(e.width,900);assert(e.background.src.endsWith('new.png'));assert.equal(e.state.boxes.length,2);await e.setBackground(null);globalThis.Image=OriginalImage;assert.equal(e.width,1000);assert.equal(e.state.boxes.length,2);e.destroy();await window.happyDOM.close();console.log('Editor: all seven UX changes, multi-region geometry, modifier selection, independent snap switches, prompt popover ordering, source/target edits, history, guides and cleanup passed.');
+const oldLoad=e.setBackground('old.png'),newLoad=e.setBackground('new.png');probes[1].finish(900,900);probes[0].finish(1200,800);assert.equal(await newLoad,true);assert.equal(await oldLoad,false);assert.equal(e.width,1000);assert(e.background.src.endsWith('new.png'));assert.equal(e.state.boxes.length,2);await e.setBackground(null);globalThis.Image=OriginalImage;assert.equal(e.width,1000);assert.equal(e.state.boxes.length,2);e.destroy();await window.happyDOM.close();console.log('FontBox editor: region types, palettes, coordinate edits, geometry, locking, layers, history, guides, and background races passed.');

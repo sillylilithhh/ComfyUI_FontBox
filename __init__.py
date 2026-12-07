@@ -1,8 +1,15 @@
-from .nodes import FontBox, FontBoxFitBoxAspect
+from comfy_api.latest import ComfyExtension
 
-# Keep the stable internal ID so existing workflows open with the updated node.
-NODE_CLASS_MAPPINGS = {"LoRABoundingBoxEditor": FontBox, "FontBoxFitBoxAspect": FontBoxFitBoxAspect}
-NODE_DISPLAY_NAME_MAPPINGS = {"LoRABoundingBoxEditor": "FontBox", "FontBoxFitBoxAspect": "FontBox Fit Box Aspect"}
-VERSION = "2.1.0"
+from .nodes import FontBoxIdeogram4
+
+VERSION = "3.0.0"
 WEB_DIRECTORY = f"./web/fontbox-{VERSION}"
-__all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS", "WEB_DIRECTORY"]
+
+
+class FontBoxExtension(ComfyExtension):
+    async def get_node_list(self):
+        return [FontBoxIdeogram4]
+
+
+async def comfy_entrypoint():
+    return FontBoxExtension()

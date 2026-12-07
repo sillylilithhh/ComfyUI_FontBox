@@ -10,7 +10,7 @@ assert.equal(url.pathname,'/api/view');assert.equal(url.searchParams.get('filena
 const source={id:10,comfyClass:'LoadImage',widgets:[{name:'image',value:'first.png'}],inputs:[]};
 const nodes=new Map([[10,source]]);
 const graph={links:{1:{origin_id:10,origin_slot:0}},getNodeById:id=>nodes.get(id)};
-const node={graph,inputs:[{name:'background',link:1}]},app={graph,nodeOutputs:{}};
+const node={graph,inputs:[{name:'image',link:1}]},app={graph,nodeOutputs:{}};
 let resolved=resolveBackground(node,app,api);assert.equal(resolved.kind,'file');assert(resolved.url.includes('first.png'));
 const firstKey=resolved.key;source.widgets[0].value='second.png';resolved=resolveBackground(node,app,api);assert.notEqual(resolved.key,firstKey);
 const calls=[],editor={setBackground:url=>{calls.push(url);return Promise.resolve(true);},notify(){}};

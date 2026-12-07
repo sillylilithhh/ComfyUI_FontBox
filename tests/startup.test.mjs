@@ -24,7 +24,7 @@ bundle=bundle.replace('import { app } from "../../scripts/app.js";','const app=g
     .replace('import { api } from "../../scripts/api.js";','const api=globalThis.__fontboxTestApi;');
 await import(`data:text/javascript;base64,${Buffer.from(bundle).toString('base64')}`);
 const saved=JSON.stringify({version:1,revision:447,incoming_signature:null,boxes:[{id:'existing-box',origin:'local',x:.25,y:.1,w:.4,h:.15,type:'obj',mode:'change',align:'left',content:'',source:'BEFORE',replacement:'AFTER',text:''}]});
-node={id:-1,comfyClass:'LoRABoundingBoxEditor',title:'FontBox',size:[640,680],inputs:[{name:'background',link:null}],
+node={id:-1,comfyClass:'FontBoxIdeogram4',title:'FontBox',size:[640,680],inputs:[{name:'image',link:null}],
     get graph(){if(!attached)throw new Error('Graph not attached during construction');return graph;},
     widgets:[{name:'width',value:1024},{name:'height',value:1024}],setSize(size){this.size=size;},
     addDOMWidget(name,type,element,options){
@@ -32,15 +32,19 @@ node={id:-1,comfyClass:'LoRABoundingBoxEditor',title:'FontBox',size:[640,680],in
         Object.defineProperty(widget,'value',{get:options.getValue,set:options.setValue});this.widgets.push(widget);return widget;
     }};
 let widget;
-assert.doesNotThrow(()=>{widget=extension.getCustomWidgets().LORA_BBOX_EDITOR(node,'editor_state',['LORA_BBOX_EDITOR',{default:saved}]).widget;extension.nodeCreated(node);});
-assert.equal(JSON.parse(widget.value).boxes[0].source,'BEFORE');assert.equal(JSON.parse(widget.value).boxes[0].replacement,'AFTER');assert.equal(JSON.parse(widget.value).revision,447);
+assert.doesNotThrow(()=>{widget=extension.getCustomWidgets().FONTBOX_IDEOGRAM_EDITOR(node,'editor_state',['FONTBOX_IDEOGRAM_EDITOR',{default:saved}]).widget;extension.nodeCreated(node);});
+assert.equal(JSON.parse(widget.value).boxes[0].type,'text');assert.equal(JSON.parse(widget.value).boxes[0].text,'AFTER');assert.equal(JSON.parse(widget.value).revision,447);
 const shadow=widget.element.shadowRoot;
 assert(shadow.querySelector('.editor'));assert(shadow.querySelector('.toolbar button'));assert(shadow.querySelector('.stage'));
 assert(shadow.querySelector('style').textContent.includes('.context-taskbar'));assert.equal(shadow.querySelector('link[rel="stylesheet"]'),null);
 assert.equal(shadow.querySelectorAll('.box').length,1);assert(!shadow.textContent.includes('UNKNOWN'));
 attached=true;node.id=1;extension.loadedGraphNode(node);widget.options.onDraw();
+const incoming={compositional_deconstruction:{background:'Night',elements:[{type:'obj',desc:'Moon',bbox:[100,200,300,400]}]}};
+node.onExecuted({fontbox_dims:[1024,768],fontbox_revision:[447],fontbox_caption:[JSON.stringify(incoming)]});
+assert.equal(JSON.parse(widget.value).boxes[0].desc,'Moon');
+widget.value=saved;
 shadow.querySelector('button[aria-label="Select / move boxes (V)"]').click();
 shadow.querySelector('.box .body').dispatchEvent(new PointerEvent('pointerdown',{button:0,pointerId:1,clientX:250,clientY:60,bubbles:true,cancelable:true}));
-assert.equal(shadow.querySelector('.box.selected [data-key="source"]').value,'BEFORE');assert.equal(shadow.querySelector('.box.selected [data-key="replacement"]').value,'AFTER');
-assert.equal(warnings.length,1);widget.onRemove();console.warn=originalWarn;await window.happyDOM.close();
+assert.equal(shadow.querySelector('.box.selected [data-key="text"]').value,'AFTER');
+assert.equal(warnings.length,0);widget.onRemove();console.warn=originalWarn;await window.happyDOM.close();
 console.log('Shipped bundle startup: graph unavailable during construction, embedded CSS, complete toolbar/canvas, saved-box recovery, editing, and cleanup passed.');

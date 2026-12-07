@@ -1,0 +1,318 @@
+{
+  "id": "4710d135-2788-4d07-9a7c-ac388b32c627",
+  "revision": 0,
+  "last_node_id": 2,
+  "last_link_id": 1,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "FontBoxIdeogram4",
+      "pos": [
+        70,
+        100
+      ],
+      "size": [
+        640,
+        978
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "FontBoxIdeogram4"
+      },
+      "inputs": [
+        {
+          "name": "width",
+          "type": "INT",
+          "localized_name": "width",
+          "boundingRect": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "link": null,
+          "widget": {
+            "name": "width"
+          }
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "localized_name": "height",
+          "boundingRect": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "link": null,
+          "widget": {
+            "name": "height"
+          }
+        },
+        {
+          "name": "high_level_description",
+          "type": "STRING",
+          "localized_name": "high_level_description",
+          "boundingRect": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "link": null,
+          "widget": {
+            "name": "high_level_description"
+          }
+        },
+        {
+          "name": "background",
+          "type": "STRING",
+          "localized_name": "background",
+          "boundingRect": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "link": null,
+          "widget": {
+            "name": "background"
+          }
+        },
+        {
+          "name": "style",
+          "type": "COMFY_DYNAMICCOMBO_V3",
+          "localized_name": "style",
+          "boundingRect": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "link": null,
+          "widget": {
+            "name": "style"
+          }
+        },
+        {
+          "name": "aesthetics",
+          "type": "STRING",
+          "localized_name": "aesthetics",
+          "boundingRect": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "link": null,
+          "widget": {
+            "name": "aesthetics"
+          }
+        },
+        {
+          "name": "lighting",
+          "type": "STRING",
+          "localized_name": "lighting",
+          "boundingRect": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "link": null,
+          "widget": {
+            "name": "lighting"
+          }
+        },
+        {
+          "name": "medium",
+          "type": "STRING",
+          "localized_name": "medium",
+          "boundingRect": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "link": null,
+          "widget": {
+            "name": "medium"
+          }
+        },
+        {
+          "name": "import_mode",
+          "type": "COMBO",
+          "localized_name": "import_mode",
+          "boundingRect": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "link": null,
+          "widget": {
+            "name": "import_mode"
+          }
+        },
+        {
+          "name": "image",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null,
+          "localized_name": "image"
+        },
+        {
+          "name": "import_json",
+          "shape": 7,
+          "type": "STRING",
+          "link": null,
+          "localized_name": "import_json"
+        },
+        {
+          "name": "bboxes",
+          "shape": 7,
+          "type": "BOUNDING_BOX",
+          "link": null,
+          "localized_name": "bboxes"
+        },
+        {
+          "name": "editor_state",
+          "type": "FONTBOX_IDEOGRAM_EDITOR",
+          "shape": 7,
+          "localized_name": "editor_state",
+          "boundingRect": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "link": null,
+          "widget": {
+            "name": "editor_state"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "links": null,
+          "localized_name": "prompt"
+        },
+        {
+          "name": "preview",
+          "type": "IMAGE",
+          "links": [
+            1
+          ],
+          "localized_name": "preview"
+        },
+        {
+          "name": "bboxes",
+          "type": "BOUNDING_BOX",
+          "links": null,
+          "localized_name": "bboxes"
+        },
+        {
+          "name": "width",
+          "type": "INT",
+          "links": null,
+          "localized_name": "width"
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "links": null,
+          "localized_name": "height"
+        }
+      ],
+      "widgets_values": [
+        768,
+        1024,
+        "A night market poster",
+        "Deep navy paper with a subtle grain.",
+        "art_style",
+        "Screen printing",
+        "Vintage print",
+        "Soft lantern glow",
+        "Ink on paper",
+        "when empty",
+        "{\"version\":3,\"revision\":5,\"boxes\":[{\"x\":0.1,\"y\":0.15,\"w\":0.7,\"h\":0.25,\"id\":\"b2b1358a-26e2-4987-baaf-0044dc3e16ac\",\"type\":\"text\",\"text\":\"NIGHT MARKET\",\"desc\":\"Bold cream letters with subtle ink texture.\",\"palette\":[\"#F5E0B5\"],\"nobbox\":false,\"locked\":false},{\"x\":0.34,\"y\":0.48,\"w\":0.32,\"h\":0.3400000000000001,\"id\":\"be317b43-0a14-40b2-80d4-f83976d27d73\",\"type\":\"obj\",\"text\":\"\",\"desc\":\"A glowing paper lantern\",\"palette\":[\"#D8653C\"],\"nobbox\":false,\"locked\":false}],\"guides\":[],\"style_palette\":[\"#14243A\",\"#F5E0B5\"],\"brightness\":25,\"format\":\"compact\",\"coordinates\":\"normalized\",\"order\":\"yx\",\"appearance\":{\"guide\":\"none\",\"gridSize\":10,\"gridSnap\":false,\"guideColor\":\"#FFFFFF\",\"guideOpacity\":55,\"textSize\":11,\"boxOpacity\":9,\"textOutline\":true,\"avoidOverlap\":false,\"live\":false}}"
+      ],
+      "widgets_values_named": {
+        "width": 768,
+        "height": 1024,
+        "high_level_description": "A night market poster",
+        "background": "Deep navy paper with a subtle grain.",
+        "style": "art_style",
+        "style.art_style": "Screen printing",
+        "aesthetics": "Vintage print",
+        "lighting": "Soft lantern glow",
+        "medium": "Ink on paper",
+        "import_mode": "when empty",
+        "editor_state": "{\"version\":3,\"revision\":5,\"boxes\":[{\"x\":0.1,\"y\":0.15,\"w\":0.7,\"h\":0.25,\"id\":\"b2b1358a-26e2-4987-baaf-0044dc3e16ac\",\"type\":\"text\",\"text\":\"NIGHT MARKET\",\"desc\":\"Bold cream letters with subtle ink texture.\",\"palette\":[\"#F5E0B5\"],\"nobbox\":false,\"locked\":false},{\"x\":0.34,\"y\":0.48,\"w\":0.32,\"h\":0.3400000000000001,\"id\":\"be317b43-0a14-40b2-80d4-f83976d27d73\",\"type\":\"obj\",\"text\":\"\",\"desc\":\"A glowing paper lantern\",\"palette\":[\"#D8653C\"],\"nobbox\":false,\"locked\":false}],\"guides\":[],\"style_palette\":[\"#14243A\",\"#F5E0B5\"],\"brightness\":25,\"format\":\"compact\",\"coordinates\":\"normalized\",\"order\":\"yx\",\"appearance\":{\"guide\":\"none\",\"gridSize\":10,\"gridSnap\":false,\"guideColor\":\"#FFFFFF\",\"guideOpacity\":55,\"textSize\":11,\"boxOpacity\":9,\"textOutline\":true,\"avoidOverlap\":false,\"live\":false}}"
+      }
+    },
+    {
+      "id": 2,
+      "type": "PreviewImage",
+      "pos": [
+        750,
+        100
+      ],
+      "size": [
+        140,
+        26
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "PreviewImage"
+      },
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 1,
+          "localized_name": "images"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "links": null,
+          "localized_name": "images"
+        }
+      ],
+      "widgets_values": []
+    }
+  ],
+  "links": [
+    [
+      1,
+      1,
+      1,
+      2,
+      0,
+      "IMAGE"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.9,
+      "offset": [
+        416,
+        110
+      ]
+    },
+    "frontendVersion": "1.61.13"
+  },
+  "version": 0.4
+}
