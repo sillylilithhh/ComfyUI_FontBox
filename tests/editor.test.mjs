@@ -57,6 +57,45 @@ e.buttons.clearBoxes.click();assert.equal(e.state.boxes.length,0);assert.equal(e
 e.undo();assert.equal(e.state.boxes.length,2);e.redo();assert.equal(e.state.boxes.length,0);
 // Draw-through, guide dragging, undo and cleanup remain available.
 e.setTool('draw');draw(.1,.1,.3,.2);draw(.2,.15,.3,.2);assert.equal(e.state.boxes.length,2);dispatch(e.guides.rulers.y,'pointerdown',150,55);dispatch(e.viewport,'pointerup',...at(.5,.4));assert.equal(e.state.guides.length,2);e.setTool('select');e.select(e.state.boxes[0].id);const transform=e.stage.style.transform;e.focusText();assert.equal(e.stage.style.transform,transform);
-// The immediate background path still rejects stale image loads and preserves layout.
-const OriginalImage=globalThis.Image,probes=[];globalThis.Image=class{constructor(){probes.push(this);}finish(w,h){this.naturalWidth=w;this.naturalHeight=h;this.onload?.();}};
-const oldLoad=e.setBackground('old.png'),newLoad=e.setBackground('new.png');probes[1].finish(900,900);probes[0].finish(1200,800);assert.equal(await newLoad,true);assert.equal(await oldLoad,false);assert.equal(e.width,1000);assert(e.background.src.endsWith('new.png'));assert.equal(e.state.boxes.length,2);await e.setBackground(null);globalThis.Image=OriginalImage;assert.equal(e.width,1000);assert.equal(e.state.boxes.length,2);e.destroy();await window.happyDOM.close();console.log('FontBox editor: region types, palettes, coordinate edits, geometry, locking, layers, history, guides, and background races passed.');
+// Attached images set the canvas size. Loading a replacement must beat a stale response.
+const OriginalImage=globalThis.Image,probes=[];
+globalThis.Image=class{
+    constructor(){probes.push(this);}
+    finish(w,h){this.naturalWidth=w;this.naturalHeight=h;this.onload?.();}
+};
+const oldLoad=e.setBackground('old.png'),newLoad=e.setBackground('new.png');
+probes[1].finish(93,57);
+assert.equal(await newLoad,true);
+probes[0].finish(1200,800);
+assert.equal(await oldLoad,false);
+assert.deepEqual([e.width,e.height],[93,57]);
+assert.deepEqual([e.stage.style.width,e.stage.style.height],['93px','57px']);
+assert(e.background.src.endsWith('new.png'));
+assert.equal(e.state.boxes.length,2);
+
+// A display override has its own loading lifecycle and leaves the reference size in use.
+const override=e.setBackground('sampling.png',{override:true});
+probes[2].finish(512,512);
+assert.equal(await override,true);
+assert(e.background.src.endsWith('sampling.png'));
+assert.deepEqual([e.width,e.height],[93,57]);
+const next=e.setBackground('next.png');
+probes[3].finish(87,48);
+assert.equal(await next,true);
+assert(e.background.src.endsWith('sampling.png'));
+assert.deepEqual([e.width,e.height],[87,48]);
+await e.setBackground(null,{override:true});
+assert(e.background.src.endsWith('next.png'));
+
+// Disconnecting restores the manual size and invalidates any reference load in flight.
+const pending=e.setBackground('pending.png');
+await e.setBackground(null);
+probes[4].finish(200,100);
+assert.equal(await pending,false);
+assert.deepEqual([e.width,e.height],[1000,500]);
+assert(e.background.hidden);
+assert.equal(e.state.boxes.length,2);
+globalThis.Image=OriginalImage;
+e.destroy();
+await window.happyDOM.close();
+console.log('FontBox editor: geometry, history, guides, exact reference sizing, and background races passed.');

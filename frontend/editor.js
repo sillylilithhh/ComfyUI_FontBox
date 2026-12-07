@@ -179,7 +179,9 @@ export class BBoxEditor{
   for(const [value,label] of [['obj','Object'],['text','Text']]){const option=el('option',null,label);option.value=value;type.append(option);}
   type.value=box?.type||this.defaultType;
   type.addEventListener('change',()=>this.chooseType(type.value));
-  head.append(type);
+  const size=el('span','selection',`${this.width} × ${this.height} px`);
+  size.title='Canvas dimensions';
+  head.append(type,size);
   if(!box){this.inspector.append(el('span','hint','Drag to draw · V to edit · Ctrl/Shift-click for multi-selection'));return;}
   const fields=el('div','fields');
   for(const [key,label] of this.fieldsFor(box)){const wrapper=el('label','field');wrapper.title=label;const input=this.input(box,key,label);input.rows=1;wrapper.append(input);fields.append(wrapper);}
@@ -390,7 +392,28 @@ export class BBoxEditor{
   if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();this.deleteSelected();}
   else if(key==='v')this.setTool('select');else if(key==='n')this.setTool('draw');else if(key==='h')this.setTool('pan');
  }
- fit(){const [w,h]=this.dimensions();this.width=Math.max(1,Number(w)||1024);this.height=Math.max(1,Number(h)||1024);const scale=Math.min(Math.max(1,this.viewport.clientWidth-24)/this.width,Math.max(1,this.viewport.clientHeight-24)/this.height);this.stage.style.width=`${this.width*scale}px`;this.stage.style.height=`${this.height*scale}px`;this.applyView();}
+ fit(){
+  const referenceSize=this.referenceBackground?.size;
+  const [width,height]=referenceSize??this.dimensions();
+  this.width=Math.max(1,Number(width)||1024);
+  this.height=Math.max(1,Number(height)||1024);
+  const scale=Math.min(
+   Math.max(1,this.viewport.clientWidth-24)/this.width,
+   Math.max(1,this.viewport.clientHeight-24)/this.height,
+   referenceSize?1:Infinity,
+  );
+  this.stage.style.width=`${this.width*scale}px`;
+  this.stage.style.height=`${this.height*scale}px`;
+  this.applyView();
+ }
+ refreshDimensions(){
+  const width=this.width,height=this.height;
+  this.fit();
+  if(this.width!==width||this.height!==height){
+   this.renderInspector();
+   this.updatePromptControls?.();
+  }
+ }
  applyView(){this.stage.style.transform=`translate(-50%, -50%) translate(${this.view.panX}px, ${this.view.panY}px) scale(${this.view.zoom})`;this.positionTaskbar();this.positionPopover();this.guides?.render();drawCompositionGuide(this);}
  resetView(){this.view={zoom:1,panX:0,panY:0};this.fit();}
  zoomAt(factor,event){const p=event?this.localPoint(event):{x:this.viewport.clientWidth/2,y:this.viewport.clientHeight/2},old=this.view.zoom,next=clamp(old*factor,.25,8),ratio=next/old;this.view.panX=p.x-this.viewport.clientWidth/2-(p.x-this.viewport.clientWidth/2-this.view.panX)*ratio;this.view.panY=p.y-this.viewport.clientHeight/2-(p.y-this.viewport.clientHeight/2-this.view.panY)*ratio;this.view.zoom=next;this.applyView();}
@@ -415,19 +438,37 @@ export class BBoxEditor{
  importFile(){const f=el('input');f.type='file';f.accept='.json,application/json';f.addEventListener('change',async()=>{if(!f.files[0])return;try{const count=this.applyCaption(await f.files[0].text());this.notify(`Imported ${count} regions`);}catch(error){this.notify(error.message,true);}});f.click();}
  expand(){this.closePopovers();if(this.modal){this.shadow.append(this.root);this.portal.remove();this.modal=null;this.portal=null;}else{this.portal=el('div');document.body.append(this.portal);const shadow=this.portal.attachShadow({mode:'open'}),style=el('style');style.textContent=EDITOR_STYLES;this.modal=el('div','modal');this.modal.setAttribute('role','dialog');this.modal.setAttribute('aria-label','FontBox');shadow.append(style,this.modal);this.modal.append(this.root);}requestAnimationFrame(()=>{if(!this.destroyed)this.fit();});}
 
- setBackground(url){
-  const generation=(this.imageGeneration||0)+1;this.imageGeneration=generation;
-  const clear=()=>{this.hasBackground=false;this.background.hidden=true;this.background.removeAttribute('src');this.empty.hidden=this.state.boxes.length>0;this.fit();};
-  if(!url){clear();return Promise.resolve(true);}
-  return new Promise(resolve=>{
+ refreshBackground(){
+  const url=this.overrideBackground?.url||this.referenceBackground?.url;
+  if(url&&this.background.getAttribute('src')!==url)this.background.src=url;
+  if(!url)this.background.removeAttribute('src');
+  this.hasBackground=!!url;
+  this.background.hidden=!this.hasBackground;
+  this.empty.hidden=this.hasBackground||this.state.boxes.length>0;
+  this.refreshDimensions();
+ }
+ async setBackground(url,{override=false,size=null}={}){
+  // Track the attached reference independently of grabbed images and live sampling frames.
+  const layer=override?'overrideBackground':'referenceBackground';
+  const previous=this[layer];
+  const frame={url:override&&url?previous?.url:null,size};
+  this[layer]=frame;
+  if(!override||!url)this.refreshBackground();
+  if(!url)return true;
+
+  const image=await new Promise(resolve=>{
    const probe=new Image();
-   probe.onload=()=>{
-    if(this.destroyed||this.imageGeneration!==generation){resolve(false);return;}
-    this.background.src=probe.src;this.background.hidden=false;this.hasBackground=true;this.empty.hidden=true;this.fit();resolve(true);
-   };
-   probe.onerror=()=>{if(!this.destroyed&&this.imageGeneration===generation){clear();this.notify('Background preview could not load.',true);}resolve(false);};
+   probe.onload=()=>resolve(probe.naturalWidth>0&&probe.naturalHeight>0?probe:null);
+   probe.onerror=()=>resolve(null);
    probe.src=url;
   });
+  if(this.destroyed||this[layer]!==frame)return false;
+
+  frame.url=image?.src??null;
+  if(!override&&!frame.size&&image)frame.size=[image.naturalWidth,image.naturalHeight];
+  this.refreshBackground();
+  if(!image)this.notify('Background preview could not load.',true);
+  return !!image;
  }
  sync(output){
   if(output.fontbox_notice?.[0])this.notify(output.fontbox_notice[0],true);
@@ -438,5 +479,5 @@ export class BBoxEditor{
   }
   this.render();
  }
- destroy(){this.destroyed=true;this.imageGeneration=(this.imageGeneration||0)+1;clearTimeout(this.noticeTimer);document.removeEventListener('pointerdown',this.documentPointer,true);this.observer.disconnect();this.taskbarObserver.disconnect();this.portal?.remove();this.host.remove();}
+ destroy(){this.destroyed=true;clearTimeout(this.noticeTimer);document.removeEventListener('pointerdown',this.documentPointer,true);this.observer.disconnect();this.taskbarObserver.disconnect();this.portal?.remove();this.host.remove();}
 }

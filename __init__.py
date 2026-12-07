@@ -2,7 +2,7 @@ from comfy_api.latest import ComfyExtension
 
 from .nodes import FontBoxIdeogram4
 
-VERSION = "3.0.1"
+VERSION = "3.0.2"
 WEB_DIRECTORY = f"./web/fontbox-{VERSION}"
 
 

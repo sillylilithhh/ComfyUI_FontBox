@@ -101,7 +101,7 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(result.result[2], [])
         self.assertNotIn("fontbox_boxes", result.ui)
 
-    def test_reference_preview_uses_prompt_dimensions_and_first_frame(self):
+    def test_reference_preview_uses_native_dimensions_and_first_frame(self):
         import folder_paths
         from tempfile import TemporaryDirectory
 
@@ -109,20 +109,36 @@ class BackendTests(unittest.TestCase):
         with TemporaryDirectory(dir=ROOT.parent) as folder:
             folder_paths.set_temp_directory(folder)
             try:
-                for image_width, image_height, left, top, right, bottom in (
-                    (64, 64, 40, 0, 120, 80),
-                    (128, 32, 0, 20, 160, 60),
-                    (128, 64, 0, 0, 160, 80),
-                ):
-                    with self.subTest(image_width=image_width, image_height=image_height):
-                        frame = torch.ones((image_height, image_width, 3))
+                for width, height in ((41, 79), (221, 83), (160, 80)):
+                    with self.subTest(width=width, height=height):
+                        frame = torch.ones((height, width, 3))
                         image = torch.stack([frame, torch.zeros_like(frame)])
                         output = self.run_node(image=image, editor_state={"brightness": 100})
                         preview = output.result[1]
-                        self.assertEqual(tuple(preview.shape), (1, 80, 160, 3))
-                        expected = torch.zeros((80, 160), dtype=torch.bool)
-                        expected[top:bottom, left:right] = True
-                        self.assertTrue(torch.equal((preview[0] == 1).all(dim=-1), expected))
+                        self.assertEqual(tuple(preview.shape), (1, height, width, 3))
+                        self.assertTrue(torch.equal(preview[0], frame))
+                        self.assertEqual(output.result[3:], (width, height))
+                        self.assertEqual(output.ui["fontbox_dims"], [width, height])
+                        self.assertEqual(output.ui["fontbox_input_dims"], [160, 80])
                         self.assertEqual(len(output.ui["background_images"]), 1)
             finally:
                 folder_paths.set_temp_directory(original)
+
+    def test_reference_dimensions_drive_bbox_seeding_and_pixel_output(self):
+        from unittest.mock import patch
+
+        image = torch.zeros((1, 57, 123, 3))
+        bbox = {"x": 15, "y": 10, "width": 45, "height": 20}
+        with patch("fontbox_tests_package.nodes.ui.PreviewImage") as preview:
+            preview.return_value.as_dict.return_value = {"images": []}
+            output = self.run_node(image=image, bboxes=bbox, editor_state={"coordinates": "absolute"})
+
+        caption = json.loads(output.result[0])
+        element, = caption["compositional_deconstruction"]["elements"]
+        self.assertEqual(element["bbox"], [10, 15, 30, 60])
+        self.assertEqual(output.result[2], [[bbox]])
+        region, = json.loads(output.ui["fontbox_boxes"][0])
+        self.assertAlmostEqual(region["x"], 15 / 123)
+        self.assertAlmostEqual(region["y"], 10 / 57)
+        self.assertAlmostEqual(region["w"], 45 / 123)
+        self.assertAlmostEqual(region["h"], 20 / 57)

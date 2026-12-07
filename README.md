@@ -20,10 +20,12 @@ Add **FontBox · Ideogram 4 Prompt Builder**. The node can run alongside KJNodes
 | `prompt` | Connect to `text` on **CLIP Text Encode (Positive Prompt)** in an Ideogram 4 workflow. |
 | `preview` | Connect to **Preview Image** to inspect the layout. |
 | `bboxes` output | Pixel-space boxes, grouped by frame, for ComfyUI bounding-box nodes. |
-| `width` and `height` outputs | Use as your generation dimensions. Choose multiples of 16. |
-| `image` input | Centers the reference at its original proportions in the editor and preview. Set the canvas width and height to the same ratio for an edge-to-edge fit. |
+| `width` and `height` outputs | Canvas dimensions in pixels. With a reference connected, these are the image’s dimensions. |
+| `image` input | Sets the editor canvas and preview to the reference image’s exact size. Disconnect it to use the configured width and height. |
 | `bboxes` input | Seed regions from pixel-space ComfyUI bounding boxes while the editor is empty. |
 | `import_json` input | Accept a caption string from KJNodes or another node. **When empty** seeds the editor while there are no local regions. **Always** makes the wired caption authoritative on every run. |
+
+For Ideogram 4 generation, use dimensions divisible by 16. If the attached image has other dimensions, resize it upstream before using it to set generation size.
 
 The outputs follow Kijai’s Ideogram 4 prompt builder in the same order. To replace it in a workflow, add FontBox and reconnect the matching sockets. Captions can also move between the two editors through JSON copy and paste. [Kijai’s Ideogram 4 prompt builder](https://github.com/kijai/ComfyUI-KJNodes/blob/main/nodes/ideogram4_nodes.py)
 

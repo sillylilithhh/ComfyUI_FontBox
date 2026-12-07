@@ -17,7 +17,8 @@ assert(!/from\s+["']\.\/(?:background|model|editor|styles|positioning)/.test(bun
 assert(!bundle.includes('editor.css", import.meta.url'));
 let extension,attached=false,node;
 const warnings=[],originalWarn=console.warn;console.warn=(...args)=>warnings.push(args);
-const graph={getNodeById:()=>node,links:{},setDirtyCanvas(){}};
+const source={id:2,comfyClass:'ImageProcessor',inputs:[]};
+const graph={getNodeById:id=>id===source.id?source:node,links:{},setDirtyCanvas(){}};
 globalThis.__fontboxTestApp={graph,registerExtension(value){extension=value;}};
 globalThis.__fontboxTestApi=new window.EventTarget();globalThis.__fontboxTestApi.apiURL=url=>url;
 bundle=bundle.replace('import { app } from "../../scripts/app.js";','const app=globalThis.__fontboxTestApp;')
@@ -46,5 +47,26 @@ widget.value=saved;
 shadow.querySelector('button[aria-label="Select / move boxes (V)"]').click();
 shadow.querySelector('.box .body').dispatchEvent(new PointerEvent('pointerdown',{button:0,pointerId:1,clientX:250,clientY:60,bubbles:true,cancelable:true}));
 assert.equal(shadow.querySelector('.box.selected [data-key="text"]').value,'AFTER');
+// Executed image inputs size the editor even when the upstream node has no browser preview.
+// The linked manual dimensions are retained for canvas sizing after the image disconnects.
+node.inputs[0].link=9;
+graph.links[9]={origin_id:2,origin_slot:0};
+node.inputs.push({name:'width',link:10},{name:'height',link:11});
+const originalImage=globalThis.Image;
+globalThis.Image=class{};
+node.onExecuted({
+    fontbox_dims:[93,57],fontbox_input_dims:[512,256],fontbox_revision:[447],
+    background_images:[{filename:'reference.png',type:'temp'}],
+});
+const stage=shadow.querySelector('.stage');
+assert.equal(stage.style.width,'93px');
+assert.equal(stage.style.height,'57px');
+assert.equal(shadow.querySelector('[title="Canvas dimensions"]').textContent,'93 × 57 px');
+node.inputs[0].link=null;
+widget.options.onDraw();
+assert.equal(parseFloat(stage.style.width)/parseFloat(stage.style.height),2);
+assert.equal(shadow.querySelector('[title="Canvas dimensions"]').textContent,'512 × 256 px');
+globalThis.Image=originalImage;
+
 assert.equal(warnings.length,0);widget.onRemove();console.warn=originalWarn;await window.happyDOM.close();
 console.log('Shipped bundle startup: graph unavailable during construction, embedded CSS, complete toolbar/canvas, saved-box recovery, editing, and cleanup passed.');

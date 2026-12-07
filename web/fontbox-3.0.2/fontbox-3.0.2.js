@@ -1,4 +1,4 @@
-// FontBox 3.0.1: self-contained frontend and embedded styles.
+// FontBox 3.0.2: self-contained frontend and embedded styles.
 
 // frontend/comfy.js
 import { app } from "../../scripts/app.js";
@@ -1394,7 +1394,9 @@ var BBoxEditor = class {
     }
     type.value = (box == null ? void 0 : box.type) || this.defaultType;
     type.addEventListener("change", () => this.chooseType(type.value));
-    head.append(type);
+    const size = el2("span", "selection", `${this.width} \xD7 ${this.height} px`);
+    size.title = "Canvas dimensions";
+    head.append(type, size);
     if (!box) {
       this.inspector.append(el2("span", "hint", "Drag to draw \xB7 V to edit \xB7 Ctrl/Shift-click for multi-selection"));
       return;
@@ -1841,13 +1843,28 @@ var BBoxEditor = class {
     else if (key === "h") this.setTool("pan");
   }
   fit() {
-    const [w, h] = this.dimensions();
-    this.width = Math.max(1, Number(w) || 1024);
-    this.height = Math.max(1, Number(h) || 1024);
-    const scale = Math.min(Math.max(1, this.viewport.clientWidth - 24) / this.width, Math.max(1, this.viewport.clientHeight - 24) / this.height);
+    var _a;
+    const referenceSize = (_a = this.referenceBackground) == null ? void 0 : _a.size;
+    const [width, height] = referenceSize != null ? referenceSize : this.dimensions();
+    this.width = Math.max(1, Number(width) || 1024);
+    this.height = Math.max(1, Number(height) || 1024);
+    const scale = Math.min(
+      Math.max(1, this.viewport.clientWidth - 24) / this.width,
+      Math.max(1, this.viewport.clientHeight - 24) / this.height,
+      referenceSize ? 1 : Infinity
+    );
     this.stage.style.width = `${this.width * scale}px`;
     this.stage.style.height = `${this.height * scale}px`;
     this.applyView();
+  }
+  refreshDimensions() {
+    var _a;
+    const width = this.width, height = this.height;
+    this.fit();
+    if (this.width !== width || this.height !== height) {
+      this.renderInspector();
+      (_a = this.updatePromptControls) == null ? void 0 : _a.call(this);
+    }
   }
   applyView() {
     var _a;
@@ -1988,43 +2005,36 @@ var BBoxEditor = class {
       if (!this.destroyed) this.fit();
     });
   }
-  setBackground(url) {
-    const generation = (this.imageGeneration || 0) + 1;
-    this.imageGeneration = generation;
-    const clear = () => {
-      this.hasBackground = false;
-      this.background.hidden = true;
-      this.background.removeAttribute("src");
-      this.empty.hidden = this.state.boxes.length > 0;
-      this.fit();
-    };
-    if (!url) {
-      clear();
-      return Promise.resolve(true);
-    }
-    return new Promise((resolve) => {
+  refreshBackground() {
+    var _a, _b;
+    const url = ((_a = this.overrideBackground) == null ? void 0 : _a.url) || ((_b = this.referenceBackground) == null ? void 0 : _b.url);
+    if (url && this.background.getAttribute("src") !== url) this.background.src = url;
+    if (!url) this.background.removeAttribute("src");
+    this.hasBackground = !!url;
+    this.background.hidden = !this.hasBackground;
+    this.empty.hidden = this.hasBackground || this.state.boxes.length > 0;
+    this.refreshDimensions();
+  }
+  async setBackground(url, { override = false, size = null } = {}) {
+    var _a;
+    const layer = override ? "overrideBackground" : "referenceBackground";
+    const previous = this[layer];
+    const frame = { url: override && url ? previous == null ? void 0 : previous.url : null, size };
+    this[layer] = frame;
+    if (!override || !url) this.refreshBackground();
+    if (!url) return true;
+    const image = await new Promise((resolve) => {
       const probe = new Image();
-      probe.onload = () => {
-        if (this.destroyed || this.imageGeneration !== generation) {
-          resolve(false);
-          return;
-        }
-        this.background.src = probe.src;
-        this.background.hidden = false;
-        this.hasBackground = true;
-        this.empty.hidden = true;
-        this.fit();
-        resolve(true);
-      };
-      probe.onerror = () => {
-        if (!this.destroyed && this.imageGeneration === generation) {
-          clear();
-          this.notify("Background preview could not load.", true);
-        }
-        resolve(false);
-      };
+      probe.onload = () => resolve(probe.naturalWidth > 0 && probe.naturalHeight > 0 ? probe : null);
+      probe.onerror = () => resolve(null);
       probe.src = url;
     });
+    if (this.destroyed || this[layer] !== frame) return false;
+    frame.url = (_a = image == null ? void 0 : image.src) != null ? _a : null;
+    if (!override && !frame.size && image) frame.size = [image.naturalWidth, image.naturalHeight];
+    this.refreshBackground();
+    if (!image) this.notify("Background preview could not load.", true);
+    return !!image;
   }
   sync(output) {
     var _a, _b, _c, _d;
@@ -2042,7 +2052,6 @@ var BBoxEditor = class {
   destroy() {
     var _a;
     this.destroyed = true;
-    this.imageGeneration = (this.imageGeneration || 0) + 1;
     clearTimeout(this.noticeTimer);
     document.removeEventListener("pointerdown", this.documentPointer, true);
     this.observer.disconnect();
@@ -2283,14 +2292,10 @@ function resolvedDimensions(node, executed) {
 }
 function attach(node, inputName, options) {
   const host = document.createElement("div");
-  let executedSize, reference, override = false, sampling = false, watcher;
-  const showReference = () => {
-    if (!override) editor.setBackground(reference);
-  };
+  let executedSize, sampling = false;
   const showOverride = (url, mode = {}) => {
     sampling = !!mode.sampling;
-    override = true;
-    return editor.setBackground(url);
+    return editor.setBackground(url, { override: true });
   };
   const editor = new BBoxEditor(host, {
     dimensions: () => resolvedDimensions(node, executedSize),
@@ -2303,30 +2308,16 @@ function attach(node, inputName, options) {
     templates: typeof api.listUserDataFullInfo === "function" ? templates : null,
     backgroundControls: {
       live: (enabled) => {
-        if (!enabled && sampling) {
-          override = false;
-          sampling = false;
-          showReference();
-        }
+        if (!enabled && sampling) showOverride(null);
       },
       grab: () => {
         if (lastResult) showOverride(imageViewURL(api, lastResult));
         else editor.notify("Run a workflow that previews or saves an image first.");
       },
-      clear: () => {
-        override = false;
-        sampling = false;
-        showReference();
-      }
+      clear: () => showOverride(null)
     }
   });
-  watcher = new BackgroundWatcher(node, {
-    setBackground(url) {
-      reference = url;
-      return override ? Promise.resolve(true) : editor.setBackground(url);
-    },
-    notify: (...args) => editor.notify(...args)
-  }, app, api);
+  const watcher = new BackgroundWatcher(node, editor, app, api);
   const widget = node.addDOMWidget(inputName, WIDGET, host, {
     getValue: () => editor.serialize(),
     setValue: (value) => editor.load(value),
@@ -2350,15 +2341,14 @@ function attach(node, inputName, options) {
   editor.load(options == null ? void 0 : options.default);
   const originalExecuted = node.onExecuted;
   node.onExecuted = function(output, ...args) {
-    var _a;
+    var _a, _b;
     originalExecuted == null ? void 0 : originalExecuted.call(this, output, ...args);
     if (editor.destroyed || !(output == null ? void 0 : output.fontbox_dims)) return;
-    executedSize = output.fontbox_dims;
-    watcher.refresh();
-    if (!watcher.ownsBackground) {
-      const image = (_a = output.background_images) == null ? void 0 : _a[0];
-      reference = image ? imageViewURL(api, image) : null;
-      showReference();
+    executedSize = (_a = output.fontbox_input_dims) != null ? _a : output.fontbox_dims;
+    const source = watcher.refresh();
+    const image = (_b = output.background_images) == null ? void 0 : _b[0];
+    if ((source == null ? void 0 : source.connected) && image && (source.kind !== "file" || !watcher.ownsBackground)) {
+      editor.setBackground(imageViewURL(api, image), { size: output.fontbox_dims });
     }
     editor.sync(output);
   };
@@ -2375,8 +2365,7 @@ function attach(node, inputName, options) {
     const size = resolvedDimensions(node, executedSize).join("x");
     if (previousSize !== size) {
       previousSize = size;
-      editor.fit();
-      editor.renderInspector();
+      editor.refreshDimensions();
     }
   };
   const start = () => {

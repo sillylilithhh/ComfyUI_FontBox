@@ -21,13 +21,7 @@ def first_frame(image):
 
 
 def render_preview(boxes, width, height, reference, brightness):
-    base = Image.new("RGB", (width, height), "#2b2c2f")
-    if reference is not None:
-        scale = min(width / reference.width, height / reference.height)
-        fitted_width = max(1, round(reference.width * scale))
-        fitted_height = max(1, round(reference.height * scale))
-        fitted = reference.resize((fitted_width, fitted_height), Image.Resampling.LANCZOS)
-        base.paste(fitted, ((width - fitted_width) // 2, (height - fitted_height) // 2))
+    base = reference if reference is not None else Image.new("RGB", (width, height), "#2b2c2f")
     base = ImageEnhance.Brightness(base).enhance(brightness / 100)
     font_size = max(11, min(32, round(height / 55)))
     try:
@@ -69,8 +63,10 @@ class FontBoxIdeogram4(io.ComfyNode):
             description="Build an Ideogram 4 JSON caption with FontBox's visual layout editor.",
             is_output_node=True,
             inputs=[
-                io.Int.Input("width", default=1024, min=64, max=16384, step=16),
-                io.Int.Input("height", default=1024, min=64, max=16384, step=16),
+                io.Int.Input("width", default=1024, min=64, max=16384, step=16,
+                             tooltip="Canvas width when no reference image is attached."),
+                io.Int.Input("height", default=1024, min=64, max=16384, step=16,
+                             tooltip="Canvas height when no reference image is attached."),
                 io.String.Input("high_level_description", default="", multiline=True),
                 io.String.Input("background", default="", multiline=True),
                 io.DynamicCombo.Input("style", options=[
@@ -82,7 +78,7 @@ class FontBoxIdeogram4(io.ComfyNode):
                 io.String.Input("lighting", default=""),
                 io.String.Input("medium", default=""),
                 io.Combo.Input("import_mode", options=["when empty", "always"], default="when empty"),
-                io.Image.Input("image", optional=True, tooltip="Optional reference centered on the canvas at its original aspect ratio."),
+                io.Image.Input("image", optional=True, tooltip="Uses the reference image’s exact width and height for the canvas, preview, and dimension outputs."),
                 io.String.Input("import_json", default="", optional=True, force_input=True),
                 io.BoundingBox.Input("bboxes", optional=True, force_input=True, socketless=False),
                 EDITOR.Input("editor_state", optional=True, extra_dict={"default": "{}"}),
@@ -100,8 +96,16 @@ class FontBoxIdeogram4(io.ComfyNode):
     def execute(cls, width, height, background="", style=None, high_level_description="",
                 aesthetics="", lighting="", medium="", import_mode="when empty", image=None,
                 import_json="", bboxes=None, editor_state=None):
+        input_dims = [width, height]
+        reference = first_frame(image) if image is not None else None
+        if reference is not None:
+            width, height = reference.size
+
         state = parse_state(editor_state)
-        metadata = {"fontbox_dims": [width, height], "fontbox_revision": [state["revision"]], "background_images": []}
+        metadata = {
+            "fontbox_dims": [width, height], "fontbox_input_dims": input_dims,
+            "fontbox_revision": [state["revision"]], "background_images": [],
+        }
         if not state["boxes"] and bboxes:
             state["boxes"] = layout_from_pixels(bboxes, width, height)
             if state["boxes"]:
@@ -119,7 +123,6 @@ class FontBoxIdeogram4(io.ComfyNode):
             if import_json and imported is None:
                 metadata["fontbox_notice"] = ["The wired input did not contain a valid Ideogram 4 caption. Used the editor caption."]
 
-        reference = first_frame(image) if image is not None else None
         preview = render_preview(state["boxes"], width, height, reference, state["brightness"])
         if reference is not None:
             reference_tensor = torch.from_numpy(np.asarray(reference, dtype=np.float32)[None, ...] / 255)

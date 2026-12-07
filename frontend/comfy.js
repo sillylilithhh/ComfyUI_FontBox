@@ -96,14 +96,10 @@ function resolvedDimensions(node, executed) {
 
 function attach(node, inputName, options) {
     const host = document.createElement("div");
-    let executedSize, reference, override = false, sampling = false, watcher;
-    const showReference = () => {
-        if (!override) editor.setBackground(reference);
-    };
+    let executedSize, sampling = false;
     const showOverride = (url, mode = {}) => {
         sampling = !!mode.sampling;
-        override = true;
-        return editor.setBackground(url);
+        return editor.setBackground(url, {override: true});
     };
     const editor = new BBoxEditor(host, {
         dimensions: () => resolvedDimensions(node, executedSize),
@@ -113,30 +109,16 @@ function attach(node, inputName, options) {
         templates: typeof api.listUserDataFullInfo === "function" ? templates : null,
         backgroundControls: {
             live: enabled => {
-                if (!enabled && sampling) {
-                    override = false;
-                    sampling = false;
-                    showReference();
-                }
+                if (!enabled && sampling) showOverride(null);
             },
             grab: () => {
                 if (lastResult) showOverride(imageViewURL(api, lastResult));
                 else editor.notify("Run a workflow that previews or saves an image first.");
             },
-            clear: () => {
-                override = false;
-                sampling = false;
-                showReference();
-            },
+            clear: () => showOverride(null),
         },
     });
-    watcher = new BackgroundWatcher(node, {
-        setBackground(url) {
-            reference = url;
-            return override ? Promise.resolve(true) : editor.setBackground(url);
-        },
-        notify: (...args) => editor.notify(...args),
-    }, app, api);
+    const watcher = new BackgroundWatcher(node, editor, app, api);
     const widget = node.addDOMWidget(inputName, WIDGET, host, {
         getValue: () => editor.serialize(),
         setValue: value => editor.load(value),
@@ -163,12 +145,11 @@ function attach(node, inputName, options) {
     node.onExecuted = function (output, ...args) {
         originalExecuted?.call(this, output, ...args);
         if (editor.destroyed || !output?.fontbox_dims) return;
-        executedSize = output.fontbox_dims;
-        watcher.refresh();
-        if (!watcher.ownsBackground) {
-            const image = output.background_images?.[0];
-            reference = image ? imageViewURL(api, image) : null;
-            showReference();
+        executedSize = output.fontbox_input_dims ?? output.fontbox_dims;
+        const source = watcher.refresh();
+        const image = output.background_images?.[0];
+        if (source?.connected && image && (source.kind !== "file" || !watcher.ownsBackground)) {
+            editor.setBackground(imageViewURL(api, image), {size: output.fontbox_dims});
         }
         editor.sync(output);
     };
@@ -185,9 +166,7 @@ function attach(node, inputName, options) {
         const size = resolvedDimensions(node, executedSize).join("x");
         if (previousSize !== size) {
             previousSize = size;
-            editor.fit();
-            // Rebuild the coordinate fields only once per resolved dimension change.
-            editor.renderInspector();
+            editor.refreshDimensions();
         }
     };
     const start = () => {
