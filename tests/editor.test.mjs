@@ -50,14 +50,35 @@ e.snapSettings={boxes:false,guides:false};
 dispatch(region('b'),'pointerdown',...at(.45,.4),{ctrlKey:true});dispatch(e.viewport,'pointerup',...at(.45,.4),{ctrlKey:true});assert.equal(e.selection.size,2);assert.equal(e.selected,'b');const before=e.state.boxes.slice(0,2).map(b=>({...b}));dispatch(region('b'),'pointerdown',...at(.45,.4));dispatch(e.viewport,'pointermove',...at(.5,.43));assert(e.taskbar.hidden);assert([...e.layer.querySelectorAll('.handle')].every(n=>n.hidden));assert(region('a').querySelector('.body').hidden);assert(region('b').querySelector('.body').hidden);dispatch(e.viewport,'pointerup',...at(.5,.43));near(e.state.boxes[0].x-before[0].x,.05);near(e.state.boxes[1].x-before[1].x,.05);near(e.state.boxes[0].y-before[0].y,.03);near(e.state.boxes[1].y-before[1].y,.03);
 const widths=e.state.boxes.slice(0,2).map(b=>b.w),primary=e.box();dispatch(region('b').querySelector('[data-h="e"]'),'pointerdown',...at(primary.x+primary.w,primary.y+primary.h/2));dispatch(e.viewport,'pointerup',...at(primary.x+primary.w+.04,primary.y+primary.h/2));near(e.state.boxes[0].w-widths[0],.04);near(e.state.boxes[1].w-widths[1],.04);
 const ratios=e.state.boxes.slice(0,2).map(b=>b.w/b.h),scaleBefore=e.state.boxes.slice(0,2).map(b=>b.w),p={...e.box()};dispatch(region('b').querySelector('[data-h="se"]'),'pointerdown',...at(p.x+p.w,p.y+p.h),{shiftKey:true});dispatch(e.viewport,'pointerup',...at(p.x+p.w+.03,p.y+p.h+.02),{shiftKey:true});near(e.state.boxes[0].w/e.state.boxes[0].h,ratios[0]);near(e.state.boxes[1].w/e.state.boxes[1].h,ratios[1]);near(e.state.boxes[0].w/scaleBefore[0],e.state.boxes[1].w/scaleBefore[1]);
-dispatch(region('a'),'pointerdown',...at(e.state.boxes[0].x,e.state.boxes[0].y),{shiftKey:true});assert.equal(e.selection.size,1);assert.equal(e.selected,'b');
+dispatch(region('a'),'pointerdown',...at(e.state.boxes[0].x,e.state.boxes[0].y),{shiftKey:true});
+dispatch(e.viewport,'pointerup',...at(e.state.boxes[0].x,e.state.boxes[0].y),{shiftKey:true});assert.equal(e.selection.size,1);assert.equal(e.selected,'b');
 // Outside the entire editor clears selection; its controls retain it.
-e.snapSettings={boxes:true,guides:true};
-e.buttons.snap.click();assert.equal(e.openPopover,'snapping');const switches=e.popovers.snapping.querySelectorAll('[role="switch"]');assert.equal(switches.length,2);assert.equal(switches[0].getAttribute('aria-checked'),'true');switches[0].click();assert.equal(e.snapSettings.boxes,false);assert.equal(switches[0].getAttribute('aria-checked'),'false');assert(e.selected);e.closePopovers();const outside=document.createElement('button');document.body.append(outside);dispatch(outside,'pointerdown',1000,1000);assert.equal(e.selection.size,0);assert.equal(e.selected,null);assert(e.taskbar.hidden);
+e.snapSettings={boxes:true,guides:true,spacing:false};
+e.buttons.snap.click();
+assert.equal(e.snappingEnabled,false);
+assert.equal(e.buttons.snap.getAttribute('aria-pressed'),'false');
+assert.equal(e.openPopover,null);
+e.buttons.snapOptions.click();
+assert.equal(e.openPopover,'snapping');
+const switches=e.popovers.snapping.querySelectorAll('[role="switch"]');
+assert.equal(switches.length,3);
+assert.equal(switches[0].getAttribute('aria-checked'),'true');
+assert.equal(switches[2].getAttribute('aria-checked'),'false');
+switches[0].click();
+assert.equal(e.snapSettings.boxes,false);
+switches[2].click();
+assert.equal(e.snapSettings.spacing,true);
+assert(e.selected);
+e.closePopovers();
+e.buttons.snap.click();
+assert.equal(e.snappingEnabled,true);
+assert.equal(e.snapSettings.spacing,true);
+const outside=document.createElement('button');document.body.append(outside);dispatch(outside,'pointerdown',1000,1000);
+assert.equal(e.selection.size,0);assert.equal(e.selected,null);assert(e.taskbar.hidden);
 // Guide snapping applies to resize; bbox snapping is independently switchable.
 e.load({boxes:[{id:'a',x:.1,y:.1,w:.2,h:.1,content:'A'},{id:'b',x:.7,y:.1,w:.2,h:.1,content:'B'}],guides:[{id:'g',axis:'x',position:.5}]});e.setTool('select');e.select('a');e.snapSettings={guides:true,boxes:false};dispatch(region('a').querySelector('[data-h="e"]'),'pointerdown',...at(.3,.15));dispatch(e.viewport,'pointerup',...at(.497,.15));near(e.box().x+e.box().w,.5);
 e.state.boxes[0].w=.2;e.render();e.snapSettings={guides:false,boxes:true};dispatch(region('a').querySelector('[data-h="e"]'),'pointerdown',...at(.3,.15));dispatch(e.viewport,'pointerup',...at(.695,.15));near(e.box().x+e.box().w,.7);
-e.state.boxes[0].w=.2;e.render();e.snapSettings={guides:false,boxes:false};dispatch(region('a').querySelector('[data-h="e"]'),'pointerdown',...at(.3,.15));dispatch(e.viewport,'pointerup',...at(.695,.15));near(e.box().x+e.box().w,.695);
+e.state.boxes[0].w=.2;e.render();e.snappingEnabled=false;dispatch(region('a').querySelector('[data-h="e"]'),'pointerdown',...at(.3,.15));dispatch(e.viewport,'pointerup',...at(.695,.15));near(e.box().x+e.box().w,.695);e.snappingEnabled=true;
 // Aspect locking still holds while a resize snaps to a guide, including graph zoom.
 e.state.boxes[0].w=.2;e.render();e.snapSettings={guides:true,boxes:false};graphScale=.5;const ratio=e.box().w/e.box().h;dispatch(region('a').querySelector('[data-h="se"]'),'pointerdown',...at(.3,.2),{shiftKey:true});dispatch(e.viewport,'pointerup',...at(.497,.3),{shiftKey:true});near(e.box().w/e.box().h,ratio);near(e.box().x+e.box().w,.5);graphScale=1;
 // Coordinate edits, locking, layer order and undo affect the actual caption.
@@ -104,6 +125,73 @@ dispatch(region('front'),'pointerdown',...at(.14,.12),{altKey:true});
 dispatch(e.viewport,'pointermove',...at(.3,.3),{altKey:true});
 dispatch(e.viewport,'pointercancel',...at(.3,.3),{altKey:true});
 assert.deepEqual(e.state.boxes,original);
+e.load(afterClear);
+// Start a marquee inside an active text field. A click without travel still toggles a box.
+e.load({boxes:[
+    {id:'a',x:.1,y:.1,w:.2,h:.2,type:'text',text:'First'},
+    {id:'b',x:.4,y:.4,w:.2,h:.2,type:'obj'},
+    {id:'locked',x:.72,y:.73,w:.14,h:.14,locked:true},
+]});
+e.setTool('select');e.select('a');
+const inline=e.layer.querySelector('.box.selected textarea');
+inline.focus();
+dispatch(inline,'pointerdown',...at(.2,.25),{shiftKey:true});
+assert.equal(e.drag.kind,'marquee');
+assert.equal(e.shadow.activeElement,e.stage);
+dispatch(e.viewport,'pointermove',...at(.64,.65),{shiftKey:true});
+dispatch(e.viewport,'pointerup',...at(.64,.65),{shiftKey:true});
+assert.deepEqual(e.selectedBoxes().map(box=>box.id),['a','b']);
+
+// Nudging uses image pixels, acts on the whole selection, and respects text editing and locked boxes.
+const key=(target,name,extra={})=>target.dispatchEvent(new KeyboardEvent(extra.type??'keydown',{
+    key:name,bubbles:true,composed:true,cancelable:true,...extra,
+}));
+key(e.stage,'ArrowRight');
+near(e.state.boxes[0].x,.101);
+near(e.state.boxes[1].x,.401);
+key(e.stage,'ArrowDown',{shiftKey:true});
+near(e.state.boxes[0].y,.12);
+near(e.state.boxes[1].y,.42);
+e.select('locked',{toggle:true});
+key(e.stage,'ArrowLeft',{shiftKey:true});
+near(e.state.boxes[0].x,.091);
+near(e.state.boxes[1].x,.391);
+near(e.state.boxes[2].x,.72);
+const typed=e.inspector.querySelector('textarea');
+typed.focus();
+assert(key(typed,'ArrowLeft'));
+near(e.state.boxes[0].x,.091);
+
+// Ctrl hides overlays while navigating the canvas and leaves text clipboard shortcuts available.
+e.select('a');e.stage.focus();
+key(e.stage,'Control',{ctrlKey:true});
+assert(e.taskbar.hidden);
+assert(e.layer.querySelector('.box.selected .tag').hidden);
+assert(!e.layer.querySelector('.box.selected .handle').hidden);
+key(e.stage,'Control',{type:'keyup'});
+assert(!e.taskbar.hidden);
+assert(!e.layer.querySelector('.box.selected .tag').hidden);
+const editing=e.layer.querySelector('.box.selected textarea');
+editing.focus();
+key(editing,'Control',{ctrlKey:true});
+assert(e.stage.classList.contains('control-overlays-hidden'));
+assert.equal(e.shadow.activeElement,editing);
+assert(!e.layer.querySelector('.box.selected .body').hidden);
+key(editing,'Control',{type:'keyup'});
+
+// The inspector has two icon radios, and the file menu opens output settings.
+const objectRadio=e.inspector.querySelector('input[type="radio"][value="obj"]');
+assert.equal(e.inspector.querySelector('select'),null);
+assert.equal(e.inspector.querySelector('[title="Canvas dimensions"]'),null);
+assert(e.inspector.querySelector('input[value="text"]').checked);
+objectRadio.click();
+assert.equal(e.box().type,'obj');
+assert(e.inspector.querySelector('input[value="obj"]').checked);
+e.buttons.menu.click();
+[...e.menu.querySelectorAll('button')].find(b=>b.textContent==='Output settings').click();
+assert.equal(e.openPopover,'output');
+assert.equal(e.menu.hidden,true);
+assert.equal(e.buttons.output,undefined);
 e.load(afterClear);
 // Draw-through, guide dragging, undo and cleanup remain available.
 e.setTool('draw');draw(.1,.1,.3,.2);draw(.2,.15,.3,.2);assert.equal(e.state.boxes.length,2);dispatch(e.guides.rulers.y,'pointerdown',150,55);dispatch(e.viewport,'pointerup',...at(.5,.4));assert.equal(e.state.guides.length,2);e.setTool('select');e.select(e.state.boxes[0].id);const transform=e.stage.style.transform;e.focusText();assert.equal(e.stage.style.transform,transform);

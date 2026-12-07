@@ -1,4 +1,4 @@
-// FontBox 3.0.4: self-contained frontend and embedded styles.
+// FontBox 3.0.5: self-contained frontend and embedded styles.
 
 // frontend/comfy.js
 import { app } from "../../scripts/app.js";
@@ -194,12 +194,12 @@ function captionLayout(caption, width = 1e3, height = 1e3, order = "yx") {
   };
   const boxes = caption.compositional_deconstruction.elements.map((element2, index) => {
     const offset = 0.03 + index % 6 * 0.035;
-    let bounds = { x: offset, y: offset, w: 0.22, h: 0.14, nobbox: true };
+    let bounds2 = { x: offset, y: offset, w: 0.22, h: 0.14, nobbox: true };
     if (element2.bbox) {
       const [a, b, c, d] = element2.bbox;
-      bounds = fromEdges(order === "xy" ? [b, a, d, c] : element2.bbox, width, height);
+      bounds2 = fromEdges(order === "xy" ? [b, a, d, c] : element2.bbox, width, height);
     }
-    return cleanBox({ ...element2, ...bounds, id: uid(), palette: element2.color_palette });
+    return cleanBox({ ...element2, ...bounds2, id: uid(), palette: element2.color_palette });
   });
   return { scene, boxes, style_palette: cleanPalette(style.color_palette, STYLE_COLORS) };
 }
@@ -266,119 +266,288 @@ function placeTaskbar(box, width, height, barWidth, barHeight, margin = 8, gap =
 }
 
 // frontend/geometry.js
-var clamp2 = (v, a, b) => Math.max(a, Math.min(b, v));
+var clamp2 = (value, min, max) => Math.max(min, Math.min(max, value));
+var AXES = { x: "w", y: "h" };
+var FRACTIONS = [0, 0.5, 1];
+var EPSILON = 1e-9;
+var PRIORITY = { guide: 0, box: 1, spacing: 2, grid: 3 };
 var regionKey = (id, part = "target") => `${id}|${part}`;
 function regions(boxes) {
   return boxes.map((box) => ({ id: box.id, part: "target", g: box, key: regionKey(box.id) }));
 }
 function targetsFor(all, selected, guides, settings) {
   const result = { x: [], y: [] };
-  if (settings.guides) for (const g of guides) result[g.axis].push({ axis: g.axis, position: g.position, kind: "guide", id: g.id });
-  if (settings.boxes) {
-    for (const r of all) if (!selected.has(r.key)) {
-      for (const [axis, length] of [["x", "w"], ["y", "h"]]) for (const t of [0, 0.5, 1]) result[axis].push({ axis, position: r.g[axis] + r.g[length] * t, kind: "box", id: r.key });
+  const stationary = all.filter((region) => !selected.has(region.key) && !region.g.nobbox);
+  if (settings.guides) {
+    for (const guide of guides) result[guide.axis].push({ ...guide, kind: "guide" });
+  }
+  for (const [axis, length] of Object.entries(AXES)) {
+    if (settings.boxes) {
+      for (const { g, key } of stationary) {
+        FRACTIONS.forEach((fraction, anchor) => {
+          result[axis].push({ axis, position: g[axis] + g[length] * fraction, kind: "box", id: key, anchor });
+        });
+      }
     }
+    if (settings.gridSize) {
+      for (let index = 0; index <= settings.gridSize; index++) {
+        result[axis].push({ axis, position: index / settings.gridSize, kind: "grid" });
+      }
+    }
+  }
+  if (settings.spacing) {
+    result.spacing = Object.fromEntries(Object.keys(AXES).map((axis) => [
+      axis,
+      stationary.map((region) => region.g).sort((a, b) => a[axis] - b[axis])
+    ]));
   }
   return result;
 }
-function moveGroup(before, dx, dy, targets, screen, tolerance = 6) {
-  const limits = { x: [Math.max(...before.map((b) => -b.x)), Math.min(...before.map((b) => 1 - b.x - b.w))], y: [Math.max(...before.map((b) => -b.y)), Math.min(...before.map((b) => 1 - b.y - b.h))] };
-  const delta = { x: clamp2(dx, ...limits.x), y: clamp2(dy, ...limits.y) }, snaps = [];
-  for (const [axis, length] of [["x", "w"], ["y", "h"]]) {
+function bestSnap(best, target, value, distance, tolerance, anchorPenalty = 0) {
+  var _a, _b;
+  if (distance > tolerance + EPSILON) return best;
+  if (best) {
+    const difference = distance - best.distance;
+    const priority = ((_a = PRIORITY[target.kind]) != null ? _a : 0) - ((_b = PRIORITY[best.target.kind]) != null ? _b : 0);
+    if (difference > EPSILON || Math.abs(difference) <= EPSILON && (priority > 0 || priority === 0 && anchorPenalty >= best.anchorPenalty)) return best;
+  }
+  return { target, value, distance, anchorPenalty };
+}
+function within(value, [min, max]) {
+  return value >= min - EPSILON && value <= max + EPSILON;
+}
+function bounds(boxes) {
+  const x = Math.min(...boxes.map((box) => box.x)), y = Math.min(...boxes.map((box) => box.y));
+  return {
+    x,
+    y,
+    w: Math.max(...boxes.map((box) => box.x + box.w)) - x,
+    h: Math.max(...boxes.map((box) => box.y + box.h)) - y
+  };
+}
+function snapPoint(point, targets, screen, tolerance = 6) {
+  var _a;
+  const result = { ...point }, snaps = [];
+  for (const axis of Object.keys(AXES)) {
     let best = null;
-    for (const b of before) for (const t of [0, 0.5, 1]) for (const target of targets[axis] || []) {
-      const d = target.position - (b[axis] + b[length] * t + delta[axis]), distance = Math.abs(d) * screen[axis], next = delta[axis] + d;
-      if (distance <= tolerance && next >= limits[axis][0] - 1e-10 && next <= limits[axis][1] + 1e-10 && (!best || distance < best.distance)) best = { distance, delta: next, target };
+    for (const target of (_a = targets[axis]) != null ? _a : []) {
+      best = bestSnap(best, target, target.position, Math.abs(target.position - point[axis]) * screen[axis], tolerance);
     }
     if (best) {
-      delta[axis] = clamp2(best.delta, ...limits[axis]);
+      result[axis] = best.value;
       snaps.push(best.target);
     }
   }
-  return { geometries: before.map((b) => ({ ...b, x: b.x + delta.x, y: b.y + delta.y })), snaps };
+  return { point: result, snaps };
+}
+function spacingTargets(boxes, group, delta, axis) {
+  const crossAxis = axis === "x" ? "y" : "x";
+  const length = AXES[axis], crossLength = AXES[crossAxis];
+  const crossStart = group[crossAxis] + delta[crossAxis], crossEnd = crossStart + group[crossLength];
+  const row2 = boxes.filter((box) => box[crossAxis] < crossEnd && box[crossAxis] + box[crossLength] > crossStart);
+  const candidates = [];
+  for (let index = 1; index < row2.length; index++) {
+    const first = row2[index - 1], second = row2[index];
+    const end = first[axis] + first[length], start = second[axis];
+    const commonStart = Math.max(crossStart, first[crossAxis], second[crossAxis]);
+    const commonEnd = Math.min(crossEnd, first[crossAxis] + first[crossLength], second[crossAxis] + second[crossLength]);
+    if (commonStart >= commonEnd || end >= start) continue;
+    const cross = (commonStart + commonEnd) / 2, gap = start - end;
+    const size = group[length];
+    if (size < gap - EPSILON) {
+      const position = (end + start - size) / 2;
+      candidates.push({ axis, position, cross, kind: "spacing", gaps: [[end, position], [position + size, start]] });
+    }
+    const before = first[axis] - gap - size;
+    const previous = row2[index - 2];
+    if (!previous || before >= previous[axis] + previous[length] - EPSILON) {
+      candidates.push({ axis, position: before, cross, kind: "spacing", gaps: [[before + size, first[axis]], [end, start]] });
+    }
+    const secondEnd = second[axis] + second[length], after = secondEnd + gap;
+    const next = row2[index + 1];
+    if (!next || after + size <= next[axis] + EPSILON) {
+      candidates.push({ axis, position: after, cross, kind: "spacing", gaps: [[end, start], [secondEnd, after]] });
+    }
+  }
+  return candidates;
+}
+function moveGroup(before, dx, dy, targets, screen, tolerance = 6) {
+  var _a, _b, _c, _d, _e;
+  const group = bounds(before);
+  const requested = { x: dx, y: dy }, delta = {}, limits = {};
+  const matches = {}, alignment = {};
+  for (const [axis, length] of Object.entries(AXES)) {
+    const range = [-group[axis], Math.max(-group[axis], 1 - group[axis] - group[length])];
+    const distance = clamp2(requested[axis], ...range);
+    limits[axis] = range;
+    let best = null;
+    for (const box of before) {
+      FRACTIONS.forEach((fraction, anchor) => {
+        var _a2;
+        const position = box[axis] + box[length] * fraction;
+        for (const target of (_a2 = targets[axis]) != null ? _a2 : []) {
+          const candidate = target.position - position;
+          if (within(candidate, range)) {
+            best = bestSnap(
+              best,
+              target,
+              candidate,
+              Math.abs(candidate - distance) * screen[axis],
+              tolerance,
+              target.anchor === void 0 || target.anchor === anchor ? 0 : 1
+            );
+          }
+        }
+      });
+    }
+    alignment[axis] = matches[axis] = best;
+    delta[axis] = clamp2((_a = best == null ? void 0 : best.value) != null ? _a : distance, ...range);
+  }
+  if (targets.spacing) {
+    for (const axis of Object.keys(AXES)) {
+      const range = limits[axis], distance = clamp2(requested[axis], ...range);
+      for (const target of spacingTargets(targets.spacing[axis], group, delta, axis)) {
+        const candidate = target.position - group[axis];
+        if (within(candidate, range)) {
+          matches[axis] = bestSnap(
+            matches[axis],
+            target,
+            candidate,
+            Math.abs(candidate - distance) * screen[axis],
+            tolerance
+          );
+        }
+      }
+      delta[axis] = clamp2((_c = (_b = matches[axis]) == null ? void 0 : _b.value) != null ? _c : distance, ...range);
+    }
+    for (const axis of Object.keys(AXES)) {
+      const match = matches[axis];
+      if ((match == null ? void 0 : match.target.kind) !== "spacing") continue;
+      const valid = spacingTargets(targets.spacing[axis], group, delta, axis).find((target) => Math.abs(target.position - match.target.position) <= EPSILON);
+      if (valid) match.target = valid;
+      else {
+        matches[axis] = alignment[axis];
+        delta[axis] = clamp2((_e = (_d = alignment[axis]) == null ? void 0 : _d.value) != null ? _e : requested[axis], ...limits[axis]);
+      }
+    }
+  }
+  return {
+    geometries: before.map((box) => ({ ...box, x: box.x + delta.x, y: box.y + delta.y })),
+    snaps: Object.values(matches).filter(Boolean).map((match) => match.target)
+  };
 }
 var active = (handle, axis) => axis === "x" ? /[we]/.test(handle) : /[ns]/.test(handle);
 var negative = (handle, axis) => handle.includes(axis === "x" ? "w" : "n");
-function normal(before, h, dx, dy, min) {
-  const delta = { x: dx, y: dy };
-  for (const [axis, length] of [["x", "w"], ["y", "h"]]) {
-    if (!active(h, axis)) {
-      delta[axis] = 0;
-      continue;
+function resizeLimits(before, handle, axis, minimum) {
+  const length = AXES[axis], leading = negative(handle, axis);
+  return [
+    Math.max(...before.map((box) => leading ? -box[axis] : Math.min(minimum, box[length]) - box[length])),
+    Math.min(...before.map((box) => leading ? box[length] - Math.min(minimum, box[length]) : 1 - box[axis] - box[length]))
+  ];
+}
+function resizeFree(before, handle, dx, dy, targets, screen, min, tolerance) {
+  var _a, _b;
+  const request = { x: dx, y: dy }, delta = { x: 0, y: 0 }, snaps = [];
+  for (const [axis, length] of Object.entries(AXES)) {
+    if (!active(handle, axis)) continue;
+    const leading = negative(handle, axis);
+    const range = resizeLimits(before, handle, axis, min[length]);
+    const distance = clamp2(request[axis], ...range);
+    let best = null;
+    for (const box of before) {
+      const edge = box[axis] + (leading ? 0 : box[length]);
+      for (const target of (_a = targets[axis]) != null ? _a : []) {
+        const candidate = target.position - edge;
+        if (within(candidate, range)) {
+          best = bestSnap(
+            best,
+            target,
+            candidate,
+            Math.abs(candidate - distance) * screen[axis],
+            tolerance,
+            target.anchor === void 0 || target.anchor === (leading ? 0 : 2) ? 0 : 1
+          );
+        }
+      }
     }
-    const neg = negative(h, axis), low = Math.max(...before.map((b) => neg ? -b[axis] : min[length] - b[length])), high = Math.min(...before.map((b) => neg ? b[length] - min[length] : 1 - b[axis] - b[length]));
-    delta[axis] = clamp2(delta[axis], low, high);
+    delta[axis] = clamp2((_b = best == null ? void 0 : best.value) != null ? _b : distance, ...range);
+    if (best) snaps.push(best.target);
   }
-  return { delta, geometries: before.map((b) => {
-    const r = { ...b };
-    for (const [axis, length] of [["x", "w"], ["y", "h"]]) if (active(h, axis)) {
-      if (negative(h, axis)) {
-        r[axis] += delta[axis];
-        r[length] -= delta[axis];
-      } else r[length] += delta[axis];
+  const geometries = before.map((box) => {
+    const resized = { ...box };
+    for (const [axis, length] of Object.entries(AXES)) {
+      if (negative(handle, axis)) {
+        resized[axis] += delta[axis];
+        resized[length] -= delta[axis];
+      } else resized[length] += delta[axis];
     }
-    return r;
-  }) };
+    return resized;
+  });
+  return { geometries, snaps };
 }
-function anchor(b, h) {
-  return { x: h.includes("w") ? b.x + b.w : h.includes("e") ? b.x : b.x + b.w / 2, y: h.includes("n") ? b.y + b.h : h.includes("s") ? b.y : b.y + b.h / 2, cx: h.includes("w") ? 1 : h.includes("e") ? 0 : 0.5, cy: h.includes("n") ? 1 : h.includes("s") ? 0 : 0.5 };
+function axisAnchor(box, handle, axis) {
+  const fraction = negative(handle, axis) ? 1 : active(handle, axis) ? 0 : 0.5;
+  return { fraction, position: box[axis] + box[AXES[axis]] * fraction };
 }
-function scaleLimits(before, h, min) {
+function scaleLimits(boxes, handle, min) {
   let low = 0, high = Infinity;
-  for (const b of before) {
-    const a = anchor(b, h);
-    low = Math.max(low, min.w / Math.max(b.w, 1e-12), min.h / Math.max(b.h, 1e-12));
-    for (const [axis, length, c] of [["x", "w", a.cx], ["y", "h", a.cy]]) {
-      if (c > 0) high = Math.min(high, a[axis] / (b[length] * c));
-      if (c < 1) high = Math.min(high, (1 - a[axis]) / (b[length] * (1 - c)));
+  for (const box of boxes) {
+    for (const [axis, length] of Object.entries(AXES)) {
+      const { position, fraction } = axisAnchor(box, handle, axis);
+      if (box[length] <= 0) continue;
+      low = Math.max(low, Math.min(min[length], box[length]) / box[length]);
+      if (fraction > 0) high = Math.min(high, position / (box[length] * fraction));
+      if (fraction < 1) high = Math.min(high, (1 - position) / (box[length] * (1 - fraction)));
     }
   }
   return [low, Math.max(low, high)];
 }
-var scaled = (before, h, s) => before.map((b) => {
-  const a = anchor(b, h), w = b.w * s, height = b.h * s;
-  return { ...b, x: a.x - w * a.cx, y: a.y - height * a.cy, w, h: height };
-});
-function resizeGroup(before, h, dx, dy, locked, targets, screen, min = { w: 1e-3, h: 1e-3 }, tolerance = 6) {
-  if (!locked) {
-    let current = normal(before, h, dx, dy, min), snaps = [];
-    const desired = { ...current.delta };
-    for (const [axis, length] of [["x", "w"], ["y", "h"]]) {
-      if (!active(h, axis)) continue;
-      let best2 = null;
-      for (let i = 0; i < before.length; i++) {
-        const b2 = current.geometries[i], edge = b2[axis] + (negative(h, axis) ? 0 : b2[length]);
-        for (const target of targets[axis] || []) {
-          const d = target.position - edge, distance = Math.abs(d) * screen[axis];
-          if (distance <= tolerance && (!best2 || distance < best2.distance)) best2 = { distance, delta: current.delta[axis] + d, target };
+function resizeLocked(before, handle, dx, dy, targets, screen, min, tolerance) {
+  var _a, _b;
+  const primary = before[0];
+  const dragX = active(handle, "x") ? primary.w * screen.x * (negative(handle, "x") ? -1 : 1) : 0;
+  const dragY = active(handle, "y") ? primary.h * screen.y * (negative(handle, "y") ? -1 : 1) : 0;
+  const magnitude = Math.hypot(dragX, dragY);
+  const range = scaleLimits(before, handle, min);
+  const request = 1 + (dx * screen.x * dragX + dy * screen.y * dragY) / Math.max(magnitude ** 2, EPSILON);
+  const initial = clamp2(request, ...range);
+  let best = null;
+  for (const box of before) {
+    for (const [axis, length] of Object.entries(AXES)) {
+      if (!active(handle, axis) || box[length] <= 0) continue;
+      const { position } = axisAnchor(box, handle, axis), leading = negative(handle, axis);
+      const derivative = leading ? -box[length] : box[length];
+      for (const target of (_a = targets[axis]) != null ? _a : []) {
+        const factor2 = (target.position - position) / derivative;
+        if (within(factor2, range)) {
+          const difference = Math.abs(factor2 - initial);
+          if (difference * Math.abs(derivative) * screen[axis] > tolerance + EPSILON) continue;
+          best = bestSnap(
+            best,
+            target,
+            factor2,
+            difference * magnitude,
+            tolerance,
+            target.anchor === void 0 || target.anchor === (leading ? 0 : 2) ? 0 : 1
+          );
         }
       }
-      if (best2) {
-        desired[axis] = best2.delta;
-        snaps.push(best2.target);
-      }
-    }
-    current = normal(before, h, desired.x, desired.y, min);
-    snaps = snaps.filter((t) => current.geometries.some((b2) => Math.abs(b2[t.axis] + (negative(h, t.axis) ? 0 : b2[t.axis === "x" ? "w" : "h"]) - t.position) < 1e-8));
-    return { geometries: current.geometries, snaps };
-  }
-  const b = before[0], useX = active(h, "x"), useY = active(h, "y"), sx = (negative(h, "x") ? -1 : 1) * dx, sy = (negative(h, "y") ? -1 : 1) * dy;
-  const wx = b.w * screen.x, hy = b.h * screen.y;
-  let s = 1 + (useX && useY ? (sx * screen.x * wx + sy * screen.y * hy) / Math.max(1e-12, wx * wx + hy * hy) : useX ? sx / Math.max(b.w, 1e-12) : sy / Math.max(b.h, 1e-12));
-  const [low, high] = scaleLimits(before, h, min);
-  s = clamp2(s, low, high);
-  const initial = scaled(before, h, s);
-  let best = null;
-  for (let i = 0; i < before.length; i++) for (const [axis, length] of [["x", "w"], ["y", "h"]]) {
-    if (!active(h, axis)) continue;
-    const edge = initial[i][axis] + (negative(h, axis) ? 0 : initial[i][length]), a = anchor(before[i], h), derivative = (negative(h, axis) ? -1 : 1) * before[i][length];
-    for (const target of targets[axis] || []) {
-      const distance = Math.abs(target.position - edge) * screen[axis], factor = (target.position - a[axis]) / derivative;
-      if (distance <= tolerance && factor >= low - 1e-10 && factor <= high + 1e-10 && (!best || distance < best.distance)) best = { distance, factor, target };
     }
   }
-  if (best) s = clamp2(best.factor, low, high);
-  return { geometries: scaled(before, h, s), snaps: best ? [best.target] : [] };
+  const factor = clamp2((_b = best == null ? void 0 : best.value) != null ? _b : initial, ...range);
+  const geometries = before.map((box) => {
+    const resized = { ...box };
+    for (const [axis, length] of Object.entries(AXES)) {
+      const { position, fraction } = axisAnchor(box, handle, axis);
+      resized[length] *= factor;
+      resized[axis] = position - resized[length] * fraction;
+    }
+    return resized;
+  });
+  return { geometries, snaps: best ? [best.target] : [] };
+}
+function resizeGroup(before, handle, dx, dy, locked, targets, screen, min = { w: 1e-3, h: 1e-3 }, tolerance = 6) {
+  return locked ? resizeLocked(before, handle, dx, dy, targets, screen, min, tolerance) : resizeFree(before, handle, dx, dy, targets, screen, min, tolerance);
 }
 
 // frontend/guides.js
@@ -520,16 +689,25 @@ var Guides = class {
       this.layer.append(line);
       if (focused === g.id) line.focus({ preventScroll: true });
     }
-    for (const snap of e.snapIndicators.filter((s) => s.kind === "box")) {
-      const line = el("div", `snap-indicator snap-${snap.axis}`);
-      line.style[snap.axis === "x" ? "left" : "top"] = `${(snap.axis === "x" ? m.left : m.top) + snap.position * (snap.axis === "x" ? m.width : m.height)}px`;
-      this.layer.append(line);
+    for (const snap of e.snapIndicators) {
+      const vertical = snap.axis === "x";
+      if (snap.kind === "spacing") {
+        for (const [start, end] of snap.gaps) {
+          const line = el("div", `spacing-indicator spacing-${snap.axis}`);
+          Object.assign(line.style, vertical ? { left: `${m.left + start * m.width}px`, top: `${m.top + snap.cross * m.height}px`, width: `${(end - start) * m.width}px` } : { left: `${m.left + snap.cross * m.width}px`, top: `${m.top + start * m.height}px`, height: `${(end - start) * m.height}px` });
+          this.layer.append(line);
+        }
+      } else if (snap.kind === "box" || snap.kind === "grid") {
+        const line = el("div", `snap-indicator snap-${snap.axis}`);
+        line.style[vertical ? "left" : "top"] = `${(vertical ? m.left : m.top) + snap.position * (vertical ? m.width : m.height)}px`;
+        this.layer.append(line);
+      }
     }
   }
 };
 
 // frontend/styles.js
-var EDITOR_STYLES = ':host{display:block;width:100%;height:100%;min-width:300px;color:#e4e5e7;font:12px/1.4 system-ui,sans-serif;color-scheme:dark}\n*{box-sizing:border-box}[hidden]{display:none!important}button,input,textarea,select{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid #b8bec7;outline-offset:1px}\n.editor{height:100%;min-height:380px;display:flex;flex-direction:column;background:#202121;border:0;border-radius:8px;overflow:hidden}\n.toolbar{display:flex;align-items:center;gap:2px;flex-wrap:wrap;padding:5px 7px;border-bottom:0;position:relative;z-index:10;flex:none}\n.context-taskbar{position:absolute;display:flex;align-items:center;flex-wrap:nowrap;gap:1px;width:max-content;max-width:calc(100% - 16px);height:38px;padding:4px 6px;border:0;border-radius:8px;background:#262729f5;box-shadow:0 5px 16px #0007;z-index:12;overflow-x:auto;overflow-y:hidden;overscroll-behavior:contain;scrollbar-width:none;touch-action:manipulation}.context-taskbar::-webkit-scrollbar{display:none}.context-taskbar .divider{flex:none;margin:3px 1px}.context-taskbar .icon{flex:none;width:23px}.context-taskbar .taskbar-grip{width:16px;padding:0;cursor:grab;touch-action:none}.context-taskbar .taskbar-grip svg{width:12px;pointer-events:none}.context-taskbar.dragging,.context-taskbar.dragging *{cursor:grabbing!important}\n.icon{width:27px;height:28px;display:inline-flex;align-items:center;justify-content:center;background:transparent;color:#d0d2d6;border:0;border-radius:5px;padding:4px;flex:none}.icon:hover:not(:disabled){background:#3b3c3f}.icon.active{color:#fff;background:#62656b}.icon.active:hover:not(:disabled){color:#fff;background:#6b6f76}.icon:disabled{opacity:.3;cursor:default}.icon svg,.menu-item svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}.divider{height:19px;width:1px;background:#45474b;margin:3px}\n.menu-wrap{position:relative;margin-left:auto;display:flex}.file-menu{position:absolute;right:0;top:32px;min-width:190px;background:#262729;border:0;border-radius:6px;box-shadow:0 6px 20px #0008;padding:4px;z-index:20}.menu-item{display:flex;align-items:center;gap:9px;width:100%;text-align:left;border:0;background:transparent;color:#e4e5e7;border-radius:4px;padding:8px}.menu-item:hover,.menu-item:focus-visible{background:#3b3c3f}\n.inspector{padding:4px 8px;background:#262729;border-bottom:0;flex:0 0 52px;height:52px;min-width:0;overflow:hidden}.inspector-head{display:flex;align-items:center;gap:7px;height:25px;margin-bottom:1px}.selection{font-size:10px;color:#bfc1c6;white-space:nowrap}.inspector select{padding:2px 4px;height:24px;width:67px;flex:none;background:#202121;color:#e4e5e7;border:0;border-radius:4px;font-size:11px}.setting-summary{color:#bfc1c6;font-size:11px}.fields{display:flex;gap:5px;flex:1;min-width:0}.field{display:block;flex:1;min-width:0}.field textarea{display:block;resize:none;height:24px;min-height:24px;width:100%;color:#f0f1f2;background:#313235;border:0;border-radius:4px;padding:3px 5px;line-height:16px;font-size:11px;white-space:pre;overflow:auto}.generated{display:block;font-size:10px;line-height:16px;max-height:16px;overflow:hidden;text-overflow:ellipsis;color:#c7cbd2;white-space:nowrap}.hint{display:block;color:#9da0a6;font-size:10px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.viewport{flex:1;min-height:220px;position:relative;overflow:hidden;touch-action:none;overscroll-behavior:contain;background-color:#1c1d1f;background-image:linear-gradient(45deg,#27282a 25%,transparent 25%),linear-gradient(-45deg,#27282a 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#27282a 75%),linear-gradient(-45deg,transparent 75%,#27282a 75%);background-size:20px 20px;background-position:0 0,0 10px,10px -10px,-10px 0}\n.stage{position:absolute;left:50%;top:50%;transform-origin:center center;background:#2b2c2f;touch-action:none;overflow:hidden;box-shadow:none}.stage.draw{cursor:crosshair}.viewport.pan,.stage.pan,.stage.pan .box,.stage.pan .tag{cursor:grab}.viewport.panning,.viewport.panning *{cursor:grabbing!important}.stage.pan .body *{pointer-events:none}.stage.pan .handle{display:none}.background{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#2b2c2f;pointer-events:none;user-select:none}.empty{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:#a8abb1;pointer-events:none;padding:14px}.empty strong{display:block;color:#e0e2e5;font-size:14px}\n.box{position:absolute;border:1.5px solid var(--box);background:color-mix(in srgb,var(--box) 9%,transparent);color:white;min-width:2px;min-height:2px;cursor:default}.box.selected{border-width:2px;z-index:3;box-shadow:0 0 0 1px #111}.box .tag{position:absolute;left:-1px;top:-1px;max-width:100%;height:20px;padding:1px 5px;background:var(--box);color:#1c1d1f;font-size:10px;font-weight:750;white-space:nowrap;overflow:hidden;cursor:grab;user-select:none}.box .body{position:absolute;inset:22px 3px 3px;overflow:hidden}.box p{margin:0;font-size:11px;text-shadow:0 1px 3px #000;white-space:pre-wrap;word-break:break-word;pointer-events:none}.box textarea,.box input{width:100%;min-height:23px;resize:none;background:#313235e6;color:#fff;border:0;border-radius:3px;padding:3px;font-size:11px}.box textarea{height:100%}\n.handle{position:absolute;width:8px;height:8px;background:#fff;border:1px solid #46484d;z-index:5}.handle[data-h*=n]{top:-5px}.handle[data-h*=s]{bottom:-5px}.handle[data-h*=w]{left:-5px}.handle[data-h*=e]{right:-5px}.handle[data-h=n],.handle[data-h=s]{left:calc(50% - 4px)}.handle[data-h=e],.handle[data-h=w]{top:calc(50% - 4px)}.draft,.box.adjusting{border:2px dashed #d0d3d8;background:#c8ccd022;box-shadow:none}.draft{position:absolute;pointer-events:none;z-index:6}\n.box .tag{display:inline-flex;align-items:center;gap:3px;padding:2px 4px}.option-icon{display:inline-flex;pointer-events:none}.option-icon svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}.stage.draw .box{pointer-events:none}.stage.labels-hidden .box .body{top:3px}\n.notice{position:absolute;bottom:8px;left:8px;right:8px;width:fit-content;max-width:calc(100% - 16px);padding:5px 8px;border:0;background:#262729ed;color:#e4e5e7;font-size:11px;border-radius:5px;pointer-events:none;z-index:15}.notice.error{color:#ffb9b9;border-color:#a85e5e}.modal{position:fixed;inset:3vh 4vw;background:#202121;border:0;border-radius:10px;padding:5px;z-index:100000;box-shadow:0 0 0 100vmax #000b}.modal .editor{min-height:0;height:100%}.modal .viewport{min-height:180px}\n.canvas-area{flex:1;min-height:242px;min-width:0;display:grid;grid-template-columns:22px minmax(0,1fr);grid-template-rows:22px minmax(0,1fr);overflow:hidden}.canvas-area .viewport{grid-column:2;grid-row:2;min-width:0;min-height:0}.ruler-corner{grid-column:1;grid-row:1;background:#262729;color:#bfc1c6;font-size:9px;display:grid;place-items:center;user-select:none}.ruler{background:#262729;color:#aeb2ba;overflow:hidden;touch-action:none;user-select:none}.ruler-y{grid-column:2;grid-row:1;cursor:row-resize}.ruler-x{grid-column:1;grid-row:2;cursor:col-resize}.ruler svg{width:100%;height:100%;display:block;pointer-events:none}.ruler path{stroke:#8e939b;fill:none;stroke-width:1}.ruler text{fill:currentColor;font:9px system-ui,sans-serif}.guide-layer{position:absolute;inset:0;pointer-events:none;z-index:8;overflow:hidden}.guide{position:absolute;pointer-events:auto;touch-action:none;outline:none}.guide-x{top:0;bottom:0;width:9px;cursor:col-resize}.guide-y{left:0;right:0;height:9px;cursor:row-resize}.guide::after{content:"";position:absolute;background:#65d5ed;pointer-events:none;opacity:.8}.guide-x::after{top:0;bottom:0;left:4px;width:1px}.guide-y::after{left:0;right:0;top:4px;height:1px}.guide:hover::after,.guide:focus-visible::after,.guide.dragging::after,.guide.snapped::after{background:#c2f7ff;opacity:1;box-shadow:0 0 3px #65d5ed}.guide.remove::after{background:#ff9292}.guide-readout{display:none;position:absolute;top:8px;left:8px;white-space:nowrap;padding:2px 5px;border-radius:3px;background:#262729;color:#dcf9ff;font-size:10px;pointer-events:none}.guide.dragging .guide-readout{display:block}.snap-indicator{position:absolute;background:#ff9ed8;pointer-events:none;opacity:.85}.snap-x{width:1px;top:0;bottom:0}.snap-y{height:1px;left:0;right:0}.modal .canvas-area{min-height:202px}\n.box{z-index:2}.box.multi-selected{border-width:2px;z-index:3;box-shadow:0 0 0 1px #111}.box.selected{z-index:4}.inspector-head{gap:4px}.inspector select{width:72px}.selection{max-width:122px;overflow:hidden;text-overflow:ellipsis}\n.popover-layer{position:absolute;inset:0;z-index:30;pointer-events:none}.editor-popover{position:absolute;pointer-events:auto;background:#262729;border:0;border-radius:8px;box-shadow:0 6px 22px #0008;padding:5px;overflow:auto;overscroll-behavior:contain;min-width:150px}.editor-popover .menu-item{padding:7px 8px;gap:9px}.editor-popover .menu-item.active{color:#fff;background:#62656b}.editor-popover .menu-item:disabled{opacity:.3;cursor:default}.dropdown-tool{width:38px;gap:0}.context-taskbar .dropdown-tool{width:36px}.dropdown-tool .dropdown-arrow{width:10px;height:10px;flex:none;stroke-width:2}.context-taskbar{gap:2px}.switch-row{display:flex;align-items:center;justify-content:space-between;gap:15px;width:100%;border:0;border-radius:4px;background:transparent;color:#e4e5e7;padding:9px 6px;text-align:left;font-size:11px}.switch-row:hover{background:#3b3c3f}.switch-track{width:28px;height:16px;border-radius:9px;background:#414348;position:relative;flex:none}.switch-thumb{position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:#bfc1c6;transition:transform .1s}.switch-row[aria-checked=true] .switch-track{background:#75818e}.switch-row[aria-checked=true] .switch-thumb{background:#fff;transform:translateX(12px)}\n.stage{background:rgb(calc(43 * var(--blank-brightness,1)) calc(44 * var(--blank-brightness,1)) calc(47 * var(--blank-brightness,1)))}\n.composition-guide{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke-width:1;pointer-events:none;z-index:1}\n.box{background:color-mix(in srgb,var(--box) var(--box-opacity,9%),transparent)}\n.box.unplaced{border-style:dashed}.box p,.box textarea{font-size:var(--label-size,11px);text-shadow:var(--label-shadow,none)}\n.box .body{display:flex;flex-direction:column;gap:2px}.box textarea{min-height:18px;height:50%}.box textarea:only-child{height:100%}\n.coordinates{display:flex;gap:8px;align-items:center;min-height:19px}.coord-field{display:flex;gap:4px;align-items:center;color:#bfc1c6;font-size:10px;white-space:nowrap}\n.coord-field input,.editor-popover input[type=text],.editor-popover textarea,.editor-popover select{min-width:0;border:0;border-radius:4px;background:#313235;color:inherit;padding:2px 4px}\n.coord-field input{width:112px;height:17px}.coord-field input:disabled{opacity:.6}\n.option-row{display:flex;gap:6px;justify-content:space-between;align-items:center;padding:4px;font-size:11px}.option-row input[type=range]{width:90px}.option-row select{max-width:135px}\n.token-estimate{margin-left:auto;padding:0 4px;color:#bfc1c6;font-size:10px;white-space:nowrap}.token-estimate.over-limit{color:#ff9d9d}.toolbar .menu-wrap{margin-left:0}\n.paste-caption{width:100%;min-height:65px;resize:vertical}.swatches{display:flex;flex-wrap:wrap;gap:5px;padding:4px}\n.swatch{display:inline-flex;align-items:center;cursor:grab}.swatch input[type=color]{padding:0;border:0;width:27px;height:24px;cursor:pointer;background:none}\n.palette-add,.layer-row,.template-row{display:flex;gap:3px;align-items:center}.palette-add input{flex:1;width:65px}\n.layer-row .menu-item,.template-row .menu-item,.palette-add .menu-item{width:auto;padding:4px;white-space:nowrap;font-size:11px}\n.layer-row .menu-item:first-child,.template-row .menu-item:first-child{flex:1;min-width:0;display:block;overflow:hidden;text-overflow:ellipsis}\n.layer-row .menu-item:disabled{opacity:.35}\n';
+var EDITOR_STYLES = ':host{display:block;width:100%;height:100%;min-width:300px;color:#e4e5e7;font:12px/1.4 system-ui,sans-serif;color-scheme:dark}\n*{box-sizing:border-box}[hidden]{display:none!important}button,input,textarea,select{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid #b8bec7;outline-offset:1px}\n.editor{height:100%;min-height:380px;display:flex;flex-direction:column;background:#202121;border:0;border-radius:8px;overflow:hidden}\n.toolbar{display:flex;align-items:center;gap:2px;flex-wrap:wrap;padding:5px 7px;border-bottom:0;position:relative;z-index:10;flex:none}\n.context-taskbar{position:absolute;display:flex;align-items:center;flex-wrap:nowrap;gap:1px;width:max-content;max-width:calc(100% - 16px);height:38px;padding:4px 6px;border:0;border-radius:8px;background:#262729f5;box-shadow:0 5px 16px #0007;z-index:12;overflow-x:auto;overflow-y:hidden;overscroll-behavior:contain;scrollbar-width:none;touch-action:manipulation}.context-taskbar::-webkit-scrollbar{display:none}.context-taskbar .divider{flex:none;margin:3px 1px}.context-taskbar .icon{flex:none;width:23px}.context-taskbar .taskbar-grip{width:16px;padding:0;cursor:grab;touch-action:none}.context-taskbar .taskbar-grip svg{width:12px;pointer-events:none}.context-taskbar.dragging,.context-taskbar.dragging *{cursor:grabbing!important}\n.icon{width:27px;height:28px;display:inline-flex;align-items:center;justify-content:center;background:transparent;color:#d0d2d6;border:0;border-radius:5px;padding:4px;flex:none}.icon:hover:not(:disabled){background:#3b3c3f}.icon.active{color:#fff;background:#62656b}.icon.active:hover:not(:disabled){color:#fff;background:#6b6f76}.icon:disabled{opacity:.3;cursor:default}.icon svg,.menu-item svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}.divider{height:19px;width:1px;background:#45474b;margin:3px}\n.menu-wrap{position:relative;margin-left:auto;display:flex}.file-menu{position:absolute;right:0;top:32px;min-width:190px;background:#262729;border:0;border-radius:6px;box-shadow:0 6px 20px #0008;padding:4px;z-index:20}.menu-item{display:flex;align-items:center;gap:9px;width:100%;text-align:left;border:0;background:transparent;color:#e4e5e7;border-radius:4px;padding:8px}.menu-item:hover,.menu-item:focus-visible{background:#3b3c3f}\n.inspector{padding:4px 8px;background:#262729;border-bottom:0;flex:0 0 52px;height:52px;min-width:0;overflow:hidden}.inspector-head{display:flex;align-items:center;gap:7px;height:25px;margin-bottom:1px}.setting-summary{color:#bfc1c6;font-size:11px}.fields{display:flex;gap:5px;flex:1;min-width:0}.field{display:block;flex:1;min-width:0}.field textarea{display:block;resize:none;height:24px;min-height:24px;width:100%;color:#f0f1f2;background:#313235;border:0;border-radius:4px;padding:3px 5px;line-height:16px;font-size:11px;white-space:pre;overflow:auto}.generated{display:block;font-size:10px;line-height:16px;max-height:16px;overflow:hidden;text-overflow:ellipsis;color:#c7cbd2;white-space:nowrap}.hint{display:block;color:#9da0a6;font-size:10px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.viewport{flex:1;min-height:220px;position:relative;overflow:hidden;touch-action:none;overscroll-behavior:contain;background-color:#1c1d1f;background-image:linear-gradient(45deg,#27282a 25%,transparent 25%),linear-gradient(-45deg,#27282a 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#27282a 75%),linear-gradient(-45deg,transparent 75%,#27282a 75%);background-size:20px 20px;background-position:0 0,0 10px,10px -10px,-10px 0}\n.stage{position:absolute;left:50%;top:50%;transform-origin:center center;background:#2b2c2f;touch-action:none;overflow:hidden;box-shadow:none}.stage.draw{cursor:crosshair}.viewport.pan,.stage.pan,.stage.pan .box,.stage.pan .tag{cursor:grab}.viewport.panning,.viewport.panning *{cursor:grabbing!important}.stage.pan .body *{pointer-events:none}.stage.pan .handle{display:none}.background{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#2b2c2f;pointer-events:none;user-select:none}.empty{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:#a8abb1;pointer-events:none;padding:14px}.empty strong{display:block;color:#e0e2e5;font-size:14px}\n.box{position:absolute;border:1.5px solid var(--box);background:color-mix(in srgb,var(--box) 9%,transparent);color:white;min-width:2px;min-height:2px;cursor:default}.box.selected{border-width:2px;z-index:3;box-shadow:0 0 0 1px #111}.box .tag{position:absolute;left:-1px;top:-1px;max-width:100%;height:20px;padding:1px 5px;background:var(--box);color:#1c1d1f;font-size:10px;font-weight:750;white-space:nowrap;overflow:hidden;cursor:grab;user-select:none}.box .body{position:absolute;inset:22px 3px 3px;overflow:hidden}.box p{margin:0;font-size:11px;text-shadow:0 1px 3px #000;white-space:pre-wrap;word-break:break-word;pointer-events:none}.box textarea,.box input{width:100%;min-height:23px;resize:none;background:#313235e6;color:#fff;border:0;border-radius:3px;padding:3px;font-size:11px}.box textarea{height:100%}\n.handle{position:absolute;width:8px;height:8px;background:#fff;border:1px solid #46484d;z-index:5}.handle[data-h*=n]{top:-5px}.handle[data-h*=s]{bottom:-5px}.handle[data-h*=w]{left:-5px}.handle[data-h*=e]{right:-5px}.handle[data-h=n],.handle[data-h=s]{left:calc(50% - 4px)}.handle[data-h=e],.handle[data-h=w]{top:calc(50% - 4px)}.draft,.box.adjusting{border:2px dashed #d0d3d8;background:#c8ccd022;box-shadow:none}.draft{position:absolute;pointer-events:none;z-index:6}\n.box .tag{display:inline-flex;align-items:center;gap:3px;padding:2px 4px}.option-icon{display:inline-flex;pointer-events:none}.option-icon svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}.stage.draw .box{pointer-events:none}.stage.labels-hidden .box .body{top:3px}\n.notice{position:absolute;bottom:8px;left:8px;right:8px;width:fit-content;max-width:calc(100% - 16px);padding:5px 8px;border:0;background:#262729ed;color:#e4e5e7;font-size:11px;border-radius:5px;pointer-events:none;z-index:15}.notice.error{color:#ffb9b9;border-color:#a85e5e}.modal{position:fixed;inset:3vh 4vw;background:#202121;border:0;border-radius:10px;padding:5px;z-index:100000;box-shadow:0 0 0 100vmax #000b}.modal .editor{min-height:0;height:100%}.modal .viewport{min-height:180px}\n.canvas-area{flex:1;min-height:242px;min-width:0;display:grid;grid-template-columns:22px minmax(0,1fr);grid-template-rows:22px minmax(0,1fr);overflow:hidden}.canvas-area .viewport{grid-column:2;grid-row:2;min-width:0;min-height:0}.ruler-corner{grid-column:1;grid-row:1;background:#262729;color:#bfc1c6;font-size:9px;display:grid;place-items:center;user-select:none}.ruler{background:#262729;color:#aeb2ba;overflow:hidden;touch-action:none;user-select:none}.ruler-y{grid-column:2;grid-row:1;cursor:row-resize}.ruler-x{grid-column:1;grid-row:2;cursor:col-resize}.ruler svg{width:100%;height:100%;display:block;pointer-events:none}.ruler path{stroke:#8e939b;fill:none;stroke-width:1}.ruler text{fill:currentColor;font:9px system-ui,sans-serif}.guide-layer{position:absolute;inset:0;pointer-events:none;z-index:8;overflow:hidden}.guide{position:absolute;pointer-events:auto;touch-action:none;outline:none}.guide-x{top:0;bottom:0;width:9px;cursor:col-resize}.guide-y{left:0;right:0;height:9px;cursor:row-resize}.guide::after{content:"";position:absolute;background:#65d5ed;pointer-events:none;opacity:.8}.guide-x::after{top:0;bottom:0;left:4px;width:1px}.guide-y::after{left:0;right:0;top:4px;height:1px}.guide:hover::after,.guide:focus-visible::after,.guide.dragging::after,.guide.snapped::after{background:#c2f7ff;opacity:1;box-shadow:0 0 3px #65d5ed}.guide.remove::after{background:#ff9292}.guide-readout{display:none;position:absolute;top:8px;left:8px;white-space:nowrap;padding:2px 5px;border-radius:3px;background:#262729;color:#dcf9ff;font-size:10px;pointer-events:none}.guide.dragging .guide-readout{display:block}.snap-indicator{position:absolute;background:#ff9ed8;pointer-events:none;opacity:.85}.snap-x{width:1px;top:0;bottom:0}.snap-y{height:1px;left:0;right:0}.modal .canvas-area{min-height:202px}\n.box{z-index:2}.box.multi-selected{border-width:2px;z-index:3;box-shadow:0 0 0 1px #111}.box.selected{z-index:4}.inspector-head{gap:4px}\n.popover-layer{position:absolute;inset:0;z-index:30;pointer-events:none}.editor-popover{position:absolute;pointer-events:auto;background:#262729;border:0;border-radius:8px;box-shadow:0 6px 22px #0008;padding:5px;overflow:auto;overscroll-behavior:contain;min-width:150px}.editor-popover .menu-item{padding:7px 8px;gap:9px}.editor-popover .menu-item.active{color:#fff;background:#62656b}.editor-popover .menu-item:disabled{opacity:.3;cursor:default}.context-taskbar{gap:2px}.switch-row{display:flex;align-items:center;justify-content:space-between;gap:15px;width:100%;border:0;border-radius:4px;background:transparent;color:#e4e5e7;padding:9px 6px;text-align:left;font-size:11px}.switch-row:hover{background:#3b3c3f}.switch-track{width:28px;height:16px;border-radius:9px;background:#414348;position:relative;flex:none}.switch-thumb{position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:#bfc1c6;transition:transform .1s}.switch-row[aria-checked=true] .switch-track{background:#75818e}.switch-row[aria-checked=true] .switch-thumb{background:#fff;transform:translateX(12px)}\n.stage{background:rgb(calc(43 * var(--blank-brightness,1)) calc(44 * var(--blank-brightness,1)) calc(47 * var(--blank-brightness,1)))}\n.composition-guide{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke-width:1;pointer-events:none;z-index:1}\n.box{background:color-mix(in srgb,var(--box) var(--box-opacity,9%),transparent)}\n.box.unplaced{border-style:dashed}.box p,.box textarea{font-size:var(--label-size,11px);text-shadow:var(--label-shadow,none)}\n.box .body{display:flex;flex-direction:column;gap:2px}.box textarea{min-height:18px;height:50%}.box textarea:only-child{height:100%}\n.coordinates{display:flex;gap:8px;align-items:center;min-height:19px}.coord-field{display:flex;gap:4px;align-items:center;color:#bfc1c6;font-size:10px;white-space:nowrap}\n.coord-field input,.editor-popover input[type=text],.editor-popover textarea,.editor-popover select{min-width:0;border:0;border-radius:4px;background:#313235;color:inherit;padding:2px 4px}\n.coord-field input{width:112px;height:17px}.coord-field input:disabled{opacity:.6}\n.option-row{display:flex;gap:6px;justify-content:space-between;align-items:center;padding:4px;font-size:11px}.option-row input[type=range]{width:90px}.option-row select{max-width:135px}\n.token-estimate{margin-left:auto;padding:0 4px;color:#bfc1c6;font-size:10px;white-space:nowrap}.token-estimate.over-limit{color:#ff9d9d}.toolbar .menu-wrap{margin-left:0}\n.paste-caption{width:100%;min-height:65px;resize:vertical}.swatches{display:flex;flex-wrap:wrap;gap:5px;padding:4px}\n.swatch{display:inline-flex;align-items:center;cursor:grab}.swatch input[type=color]{padding:0;border:0;width:27px;height:24px;cursor:pointer;background:none}\n.palette-add,.layer-row,.template-row{display:flex;gap:3px;align-items:center}.palette-add input{flex:1;width:65px}\n.layer-row .menu-item,.template-row .menu-item,.palette-add .menu-item{width:auto;padding:4px;white-space:nowrap;font-size:11px}\n.layer-row .menu-item:first-child,.template-row .menu-item:first-child{flex:1;min-width:0;display:block;overflow:hidden;text-overflow:ellipsis}\n.layer-row .menu-item:disabled{opacity:.35}\n\n.snap-controls,.region-types{display:inline-flex;align-items:center;flex:none}\n.snap-controls .snap-options{width:17px;padding:2px}.snap-controls .snap-options svg{width:12px;height:12px}\n.region-types{gap:2px}.region-type{position:relative;width:26px;height:24px;cursor:pointer}\n.region-type input{position:absolute;inset:0;margin:0;width:100%;height:100%;opacity:0;cursor:pointer}\n.region-type:has(input:checked){color:#fff;background:#62656b}.region-type:has(input:focus-visible){outline:2px solid #b8bec7;outline-offset:1px}\n.draft.marquee{border-width:1px;border-color:#79c8ff;background:#79c8ff22}\n.spacing-indicator{position:absolute;pointer-events:none;border-color:#ff9ed8;border-style:solid;border-width:0;filter:drop-shadow(0 0 1px #38172a)}\n.spacing-x{height:7px;border-left-width:1px;border-right-width:1px;background:linear-gradient(#ff9ed8,#ff9ed8) center/100% 1px no-repeat;transform:translateY(-50%)}\n.spacing-y{width:7px;border-top-width:1px;border-bottom-width:1px;background:linear-gradient(#ff9ed8,#ff9ed8) center/1px 100% no-repeat;transform:translateX(-50%)}\n\n/* Keep focus and native clipboard selection in an inline field while Ctrl hides it. */\n.stage.control-overlays-hidden .box .body{opacity:0;pointer-events:none}\n';
 
 // frontend/prompt-controls.js
 var SVG_NS = "http://www.w3.org/2000/svg";
@@ -674,7 +852,7 @@ function checkOption(parent, label, update) {
 }
 function installPromptControls(editor) {
   editor.popup("layers", "Region layers").classList.add("wide-popover");
-  const output = panel(editor, "output", "Output settings");
+  const output = editor.popup("output", "Output settings");
   const changeOutput = (key, value) => {
     editor.checkpoint();
     editor.state[key] = value;
@@ -907,6 +1085,9 @@ var isTextField = (target) => {
   var _a;
   return (_a = target == null ? void 0 : target.matches) == null ? void 0 : _a.call(target, 'textarea,input:not([type]),input[type="text"]');
 };
+var NO_SNAPS = { x: [], y: [] };
+var DRAG_THRESHOLD = 4;
+var NUDGE = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 var copiedRegions = [];
 var BBoxEditor = class {
   constructor(host, { onChange = () => {
@@ -925,7 +1106,9 @@ var BBoxEditor = class {
     this.height = 1024;
     this.hasBackground = false;
     this.labelsHidden = false;
-    this.snapSettings = { boxes: true, guides: true };
+    this.snappingEnabled = true;
+    this.snapSettings = { boxes: true, guides: true, spacing: false };
+    this.controlHeld = false;
     this.snapIndicators = [];
     this.taskbarOffsets = /* @__PURE__ */ new Map();
     this.buttons = {};
@@ -974,6 +1157,7 @@ var BBoxEditor = class {
     this.viewport.addEventListener("pointercancel", () => this.cancelDrag());
     this.viewport.addEventListener("contextmenu", (e) => this.openLayers(e));
     this.stage.addEventListener("dblclick", (e) => {
+      if (isTextField(e.target)) return;
       const hit = this.hits(this.point(e, false))[0];
       if (hit) {
         this.setTool("select");
@@ -1011,6 +1195,13 @@ var BBoxEditor = class {
         if (isTextField(event.target)) event.stopPropagation();
       });
     }
+    this.window = this.root.ownerDocument.defaultView;
+    this.controlKey = (event) => {
+      if (event.key === "Control") this.setControlHeld(event.type === "keydown");
+    };
+    this.releaseControl = () => this.setControlHeld(false);
+    for (const type of ["keydown", "keyup"]) this.window.addEventListener(type, this.controlKey, true);
+    this.window.addEventListener("blur", this.releaseControl);
     this.observer = new ResizeObserver(() => this.fit());
     this.observer.observe(this.viewport);
     this.taskbarObserver = new ResizeObserver(() => {
@@ -1062,21 +1253,25 @@ var BBoxEditor = class {
       if (this.labelsHidden && this.stage.contains(this.root.getRootNode().activeElement)) this.root.getRootNode().activeElement.blur();
       this.refreshButtons();
     });
-    const snap = this.button("snap", "Snapping options", () => this.togglePopover("snapping", snap));
-    snap.classList.add("dropdown-tool");
-    snap.innerHTML = svg("snap") + svg("chevron", "dropdown-arrow");
-    snap.setAttribute("aria-haspopup", "dialog");
+    const snapping = el2("div", "snap-controls");
+    this.toolbar.append(snapping);
+    this.button("snap", "Toggle snapping", () => {
+      this.snappingEnabled = !this.snappingEnabled;
+      this.refreshButtons();
+    }, snapping);
+    const options = this.button("snapOptions", "Snapping options", () => this.togglePopover("snapping", options), snapping, "chevron");
+    options.classList.add("snap-options");
+    options.setAttribute("aria-haspopup", "dialog");
     const settings = this.popup("snapping", "Snapping options");
-    for (const [key, label] of [["boxes", "Snap to boxes"], ["guides", "Snap to guides"]]) {
+    for (const [key, label] of [["boxes", "Snap to boxes"], ["guides", "Snap to guides"], ["spacing", "Snap to equal spacing"]]) {
       const row2 = el2("button", "switch-row");
       row2.type = "button";
       row2.setAttribute("role", "switch");
       row2.setAttribute("aria-label", label);
       row2.dataset.setting = key;
-      row2.append(el2("span", null, label));
       const track = el2("span", "switch-track");
       track.append(el2("span", "switch-thumb"));
-      row2.append(track);
+      row2.append(el2("span", null, label), track);
       row2.addEventListener("click", () => {
         this.snapSettings[key] = !this.snapSettings[key];
         this.refreshButtons();
@@ -1094,6 +1289,7 @@ var BBoxEditor = class {
     for (const [name, label, action] of [
       ["upload", "Import caption JSON", () => this.importFile()],
       ["download", "Download caption JSON", () => this.download()],
+      ["output", "Output settings", () => this.togglePopover("output", this.buttons.menu)],
       ["trash", "Clear caption", () => this.clearCaption()],
       ["trash", "Clear guides", () => this.guides.clear()]
     ]) {
@@ -1221,7 +1417,7 @@ var BBoxEditor = class {
     this.buttons.menu.setAttribute("aria-expanded", String(open));
     if (open) this.closePopovers();
   }
-  togglePopover(name, anchor2) {
+  togglePopover(name, anchor) {
     var _a;
     const opening = this.openPopover !== name;
     this.closePopovers();
@@ -1229,22 +1425,22 @@ var BBoxEditor = class {
     if (name === "regionPalette" && !this.box()) return;
     this.toggleMenu(false);
     this.openPopover = name;
-    this.popoverAnchor = anchor2;
+    this.popoverAnchor = anchor;
     this.popovers[name].hidden = false;
-    (_a = anchor2.setAttribute) == null ? void 0 : _a.call(anchor2, "aria-expanded", "true");
+    (_a = anchor.setAttribute) == null ? void 0 : _a.call(anchor, "aria-expanded", "true");
     if (name === "regionPalette") this.updateRegionPalette();
     this.refreshButtons();
     this.positionPopover();
   }
   closePopovers({ restoreFocus = false } = {}) {
     var _a, _b, _c;
-    const anchor2 = this.popoverAnchor, active2 = this.root.getRootNode().activeElement;
+    const anchor = this.popoverAnchor, active2 = this.root.getRootNode().activeElement;
     if (active2 && Object.values(this.popovers).some((p) => p.contains(active2))) (_a = active2.blur) == null ? void 0 : _a.call(active2);
     for (const p of Object.values(this.popovers)) p.hidden = true;
-    (_b = anchor2 == null ? void 0 : anchor2.setAttribute) == null ? void 0 : _b.call(anchor2, "aria-expanded", "false");
+    (_b = anchor == null ? void 0 : anchor.setAttribute) == null ? void 0 : _b.call(anchor, "aria-expanded", "false");
     this.openPopover = null;
     this.popoverAnchor = null;
-    if (restoreFocus) (_c = anchor2 == null ? void 0 : anchor2.focus) == null ? void 0 : _c.call(anchor2, { preventScroll: true });
+    if (restoreFocus) (_c = anchor == null ? void 0 : anchor.focus) == null ? void 0 : _c.call(anchor, { preventScroll: true });
   }
   updateRegionPalette() {
     const box = this.box();
@@ -1258,13 +1454,13 @@ var BBoxEditor = class {
   }
   positionPopover() {
     if (!this.openPopover) return;
-    const p = this.popovers[this.openPopover], anchor2 = this.popoverAnchor.getBoundingClientRect(), v = this.viewport.getBoundingClientRect(), sx = this.viewport.clientWidth / (v.width || 1), sy = this.viewport.clientHeight / (v.height || 1), rect = p.getBoundingClientRect();
+    const p = this.popovers[this.openPopover], anchor = this.popoverAnchor.getBoundingClientRect(), v = this.viewport.getBoundingClientRect(), sx = this.viewport.clientWidth / (v.width || 1), sy = this.viewport.clientHeight / (v.height || 1), rect = p.getBoundingClientRect();
     const width = Math.max(1, Math.min(p.classList.contains("wide-popover") ? 310 : 215, this.viewport.clientWidth - 16)), height = Math.min(rect.height * sy || 140, this.viewport.clientHeight - 16);
     p.style.width = `${width}px`;
     p.style.maxHeight = `${this.viewport.clientHeight - 16}px`;
-    let top = (anchor2.bottom - v.top) * sy + 6;
-    if (top + height > this.viewport.clientHeight - 8) top = (anchor2.top - v.top) * sy - height - 6;
-    p.style.left = `${clamp((anchor2.left - v.left) * sx, 8, Math.max(8, this.viewport.clientWidth - width - 8))}px`;
+    let top = (anchor.bottom - v.top) * sy + 6;
+    if (top + height > this.viewport.clientHeight - 8) top = (anchor.top - v.top) * sy - height - 6;
+    p.style.left = `${clamp((anchor.left - v.left) * sx, 8, Math.max(8, this.viewport.clientWidth - width - 8))}px`;
     p.style.top = `${clamp(top, 8, Math.max(8, this.viewport.clientHeight - height - 8))}px`;
   }
   refreshButtons() {
@@ -1280,20 +1476,15 @@ var BBoxEditor = class {
     this.buttons.clearBoxes.disabled = !this.state.boxes.length;
     this.buttons.undo.disabled = !this.past.length;
     this.buttons.redo.disabled = !this.future.length;
-    this.setActive(this.buttons.snap, this.snapSettings.boxes || this.snapSettings.guides);
-    this.buttons.snap.setAttribute("aria-expanded", String(this.openPopover === "snapping"));
-    for (const row2 of this.popovers.snapping.querySelectorAll('[role="switch"]')) row2.setAttribute("aria-checked", String(this.snapSettings[row2.dataset.setting]));
+    this.setActive(this.buttons.snap, this.snappingEnabled);
+    this.buttons.snapOptions.setAttribute("aria-expanded", String(this.openPopover === "snapping"));
+    for (const row2 of this.popovers.snapping.querySelectorAll('[role="switch"]')) row2.setAttribute("aria-checked", String(!!this.snapSettings[row2.dataset.setting]));
     this.setActive(this.buttons.labels, this.labelsHidden);
     this.buttons.labels.title = this.labelsHidden ? "Show box labels and text" : "Hide box labels and text";
     this.buttons.labels.setAttribute("aria-label", this.buttons.labels.title);
     this.stage.classList.toggle("draw", this.tool === "draw");
     this.stage.classList.toggle("pan", this.tool === "pan");
     this.viewport.classList.toggle("pan", this.tool === "pan");
-    this.stage.classList.toggle("labels-hidden", this.labelsHidden);
-    for (const field of this.stage.querySelectorAll("textarea,input")) {
-      field.readOnly = this.tool !== "select";
-      field.tabIndex = this.tool === "select" && !this.labelsHidden ? 0 : -1;
-    }
     this.updateInteractionVisibility();
     (_a = this.updatePromptControls) == null ? void 0 : _a.call(this);
   }
@@ -1302,15 +1493,31 @@ var BBoxEditor = class {
     button.classList.toggle("active", active2);
     button.setAttribute("aria-pressed", String(active2));
   }
+  setControlHeld(held) {
+    if (this.controlHeld === held) return;
+    this.controlHeld = held;
+    this.updateInteractionVisibility();
+  }
+  controlHidesOverlays() {
+    return this.controlHeld && this.selection.size > 0;
+  }
   updateInteractionVisibility() {
-    var _a;
-    const adjusting = ["move", "resize"].includes((_a = this.drag) == null ? void 0 : _a.kind);
-    for (const n of this.layer.children) {
-      const selected = this.selection.has(regionKey(n.dataset.id));
-      n.classList.toggle("adjusting", adjusting && selected);
-      n.querySelector(".body").hidden = this.labelsHidden || adjusting && selected;
-      n.querySelector(".tag").hidden = this.labelsHidden || adjusting && selected;
-      for (const h of n.querySelectorAll(".handle")) h.hidden = adjusting;
+    var _a, _b;
+    const adjusting = !((_a = this.drag) == null ? void 0 : _a.pending) && ["move", "resize"].includes((_b = this.drag) == null ? void 0 : _b.kind);
+    const temporarilyHidden = this.controlHidesOverlays();
+    this.stage.classList.toggle("labels-hidden", this.labelsHidden);
+    this.stage.classList.toggle("control-overlays-hidden", temporarilyHidden);
+    for (const field of this.stage.querySelectorAll("textarea,input")) {
+      field.readOnly = this.tool !== "select";
+      field.tabIndex = this.tool === "select" && !this.labelsHidden && !temporarilyHidden ? 0 : -1;
+    }
+    for (const node of this.layer.children) {
+      const selected = this.selection.has(regionKey(node.dataset.id));
+      node.classList.toggle("adjusting", adjusting && selected);
+      const labelsHidden = this.labelsHidden || adjusting && selected;
+      node.querySelector(".body").hidden = labelsHidden;
+      node.querySelector(".tag").hidden = labelsHidden || temporarilyHidden;
+      for (const handle of node.querySelectorAll(".handle")) handle.hidden = adjusting;
     }
     this.positionTaskbar();
   }
@@ -1394,20 +1601,30 @@ var BBoxEditor = class {
     this.inspector.replaceChildren();
     const box = this.box(), head = el2("div", "inspector-head");
     this.inspector.append(head);
-    const type = el2("select");
-    type.setAttribute("aria-label", box ? "Region type" : "New region type");
-    for (const [value, label] of [["obj", "Object"], ["text", "Text"]]) {
-      const option = el2("option", null, label);
-      option.value = value;
-      type.append(option);
+    const typeGroup = el2("div", "region-types");
+    typeGroup.setAttribute("role", "radiogroup");
+    typeGroup.setAttribute("aria-label", box ? "Region type" : "New region type");
+    for (const [kind, label, icon] of [["obj", "Object", "object"], ["text", "Text", "plain"]]) {
+      const option = el2("label", "icon region-type");
+      option.title = label;
+      option.innerHTML = svg(icon);
+      const input = el2("input");
+      input.type = "radio";
+      input.name = "fontbox-region-type";
+      input.value = kind;
+      input.checked = ((box == null ? void 0 : box.type) || this.defaultType) === kind;
+      input.setAttribute("aria-label", label);
+      input.addEventListener("change", () => {
+        var _a;
+        this.chooseType(kind, { focusText: false });
+        (_a = this.inspector.querySelector(`.region-type input[value="${kind}"]`)) == null ? void 0 : _a.focus({ preventScroll: true });
+      });
+      option.prepend(input);
+      typeGroup.append(option);
     }
-    type.value = (box == null ? void 0 : box.type) || this.defaultType;
-    type.addEventListener("change", () => this.chooseType(type.value));
-    const size = el2("span", "selection", `${this.width} \xD7 ${this.height} px`);
-    size.title = "Canvas dimensions";
-    head.append(type, size);
+    head.append(typeGroup);
     if (!box) {
-      this.inspector.append(el2("span", "hint", "Drag to draw \xB7 V to edit \xB7 Ctrl/Shift-click for multi-selection"));
+      this.inspector.append(el2("span", "hint", "Drag to draw \xB7 V to select \xB7 Shift-drag to marquee select"));
       return;
     }
     const fields = el2("div", "fields");
@@ -1453,7 +1670,7 @@ var BBoxEditor = class {
     this.renderInspector();
     this.refreshButtons();
   }
-  chooseType(type) {
+  chooseType(type, { focusText = true } = {}) {
     if (!this.box()) {
       this.defaultType = type;
       this.renderInspector();
@@ -1463,7 +1680,7 @@ var BBoxEditor = class {
     for (const box of this.selectedBoxes()) box.type = type;
     this.changed();
     this.render();
-    this.focusText();
+    if (focusText) this.focusText();
   }
   focusText(key) {
     var _a;
@@ -1486,14 +1703,17 @@ var BBoxEditor = class {
   }
   pointerDown(e) {
     var _a, _b, _c, _d;
-    if (this.taskbar.contains(e.target) || this.popupLayer.contains(e.target) || this.guides.pointerDown(e)) return;
+    if (this.taskbar.contains(e.target) || this.popupLayer.contains(e.target)) return;
     const raw = this.point(e, false), inImage = raw.x >= 0 && raw.x <= 1 && raw.y >= 0 && raw.y <= 1, inStage = this.stage.contains(e.target) || !!e.target.closest(".guide");
+    const outer = e.target.closest(".box"), id = outer == null ? void 0 : outer.dataset.id, key = regionKey(id), handle = (_a = e.target.closest(".handle")) == null ? void 0 : _a.dataset.h;
+    const marquee = e.button === 0 && this.tool === "select" && e.shiftKey && !handle && inImage && inStage;
+    if (!marquee && this.guides.pointerDown(e)) return;
     if (e.button === 0 && e.altKey && inImage) {
       e.preventDefault();
       const hits = this.hits(raw);
       if (!hits.length) return;
-      const hovered = (_a = e.target.closest(".box")) == null ? void 0 : _a.dataset.id;
-      const source = (_b = hits.find((hit) => hit.id === hovered)) != null ? _b : hits[0];
+      const hovered = (_b = e.target.closest(".box")) == null ? void 0 : _b.dataset.id;
+      const source = (_c = hits.find((hit) => hit.id === hovered)) != null ? _c : hits[0];
       const next = hits[(hits.findIndex((hit) => hit.id === this.selected) + 1) % hits.length];
       this.drag = { kind: "alt-region", id: source.id, cycleTo: next.id, start: raw, pointerId: e.pointerId };
       this.stage.focus({ preventScroll: true });
@@ -1511,39 +1731,45 @@ var BBoxEditor = class {
     if (e.button !== 0) return;
     this.closePopovers();
     this.toggleMenu(false);
-    const outer = e.target.closest(".box"), id = outer == null ? void 0 : outer.dataset.id, key = regionKey(id), handle = (_c = e.target.closest(".handle")) == null ? void 0 : _c.dataset.h;
-    if (inImage && inStage && !handle && (this.tool === "draw" || e.ctrlKey || e.metaKey || e.shiftKey && !outer)) {
+    if (inImage && inStage && !handle && (marquee || this.tool === "draw" || e.ctrlKey || e.metaKey)) {
       e.preventDefault();
-      const kind = e.shiftKey && !outer ? "marquee" : this.tool === "draw" ? "draw" : "modifier-draw";
-      this.drag = { kind, start: this.point(e), id, pointerId: e.pointerId };
-      this.draft = el2("div", "draft");
+      const kind = marquee ? "marquee" : this.tool === "draw" ? "draw" : "modifier-draw";
+      this.stage.focus({ preventScroll: true });
+      this.drag = { kind, start: raw, id, pointerId: e.pointerId };
+      if (!marquee) this.drag.targets = this.collectSnapTargets();
+      this.draft = el2("div", marquee ? "draft marquee" : "draft");
       this.stage.append(this.draft);
-      this.position(this.draft, { ...this.drag.start, w: 0, h: 0 });
+      this.position(this.draft, { ...raw, w: 0, h: 0 });
       this.viewport.setPointerCapture(e.pointerId);
       return;
     }
     if (!outer) {
+      this.stage.focus({ preventScroll: true });
       this.select(null);
       return;
     }
-    if (e.shiftKey && !handle) {
-      e.preventDefault();
-      this.select(id, { toggle: true });
-      return;
-    }
-    if (e.target.closest("input,textarea") && this.selection.has(key)) return;
-    const already = this.selection.has(key), moveHandle = handle || e.target.closest(".tag") || e.target === outer;
+    if (isTextField(e.target) && this.selection.has(key)) return;
+    const already = this.selection.has(key);
     e.preventDefault();
+    this.stage.focus({ preventScroll: true });
     this.select(id, { preserve: already });
-    if (moveHandle && !((_d = this.box()) == null ? void 0 : _d.locked)) {
-      this.checkpoint();
+    if (!((_d = this.box()) == null ? void 0 : _d.locked)) {
       const refs = this.selectedRegions().filter((ref) => !this.geometryFor(ref).locked).sort((a, b) => a.id === id ? -1 : b.id === id ? 1 : 0);
       const before = refs.map((ref) => ({ ...geometry(this.geometryFor(ref)), ...ref }));
-      this.drag = { kind: handle ? "resize" : "move", handle, start: this.point(e), refs, before, pointerId: e.pointerId };
-      this.drag.targets = targetsFor(regions(this.state.boxes), new Set(refs.map((ref) => regionKey(ref.id))), this.state.guides, this.snapSettings);
+      this.drag = { kind: handle ? "resize" : "move", handle, start: raw, refs, before, pointerId: e.pointerId, pending: true };
+      this.drag.targets = this.collectSnapTargets(new Set(refs.map((ref) => regionKey(ref.id))));
       this.updateInteractionVisibility();
       this.viewport.setPointerCapture(e.pointerId);
-    } else this.focusText();
+    }
+  }
+  collectSnapTargets(excluded = /* @__PURE__ */ new Set()) {
+    const { gridSnap, gridSize } = this.state.appearance;
+    return targetsFor(
+      regions(this.state.boxes),
+      excluded,
+      this.state.guides,
+      { ...this.snapSettings, gridSize: gridSnap ? gridSize : 0 }
+    );
   }
   startDuplicateMove(drag) {
     const source = this.geometryFor(drag);
@@ -1554,14 +1780,11 @@ var BBoxEditor = class {
     drag.refs = [{ id: copy.id }];
     drag.before = [geometry(copy)];
     const excluded = /* @__PURE__ */ new Set([regionKey(source.id), regionKey(copy.id)]);
-    drag.targets = targetsFor(regions(this.state.boxes), excluded, this.state.guides, this.snapSettings);
+    drag.targets = this.collectSnapTargets(excluded);
     return true;
   }
-  gridPoint(point) {
-    const { gridSnap, gridSize } = this.state.appearance;
-    return gridSnap ? { x: Math.round(point.x * gridSize) / gridSize, y: Math.round(point.y * gridSize) / gridSize } : point;
-  }
   pointerMove(e) {
+    var _a;
     if (!this.drag) return;
     const drag = this.drag;
     if (drag.kind === "guide") {
@@ -1581,23 +1804,33 @@ var BBoxEditor = class {
       this.applyView();
       return;
     }
-    const point = this.point(e);
+    const rect = this.stage.getBoundingClientRect(), screen = { x: rect.width, y: rect.height };
+    const point = this.point(e, false);
+    const dx = point.x - drag.start.x, dy = point.y - drag.start.y;
+    drag.travel = Math.max((_a = drag.travel) != null ? _a : 0, Math.hypot(dx * screen.x, dy * screen.y));
     if (["draw", "modifier-draw", "marquee"].includes(drag.kind)) {
-      const start = drag.kind === "marquee" ? drag.start : this.gridPoint(drag.start), end = drag.kind === "marquee" ? point : this.gridPoint(point);
-      drag.box = { x: Math.min(end.x, start.x), y: Math.min(end.y, start.y), w: Math.abs(end.x - start.x), h: Math.abs(end.y - start.y) };
+      const end = { x: clamp(point.x), y: clamp(point.y) };
+      let start = drag.start, finish = end;
+      if (this.snappingEnabled && drag.targets) {
+        const first = snapPoint(start, drag.targets, screen), last = snapPoint(end, drag.targets, screen);
+        start = first.point;
+        finish = last.point;
+        this.snapIndicators = last.snaps;
+      } else this.snapIndicators = [];
+      drag.box = { x: Math.min(finish.x, start.x), y: Math.min(finish.y, start.y), w: Math.abs(finish.x - start.x), h: Math.abs(finish.y - start.y) };
       this.position(this.draft, drag.box);
+      this.guides.render();
       return;
     }
-    const rect = this.stage.getBoundingClientRect(), screen = { x: rect.width, y: rect.height };
-    const dx = point.x - drag.start.x, dy = point.y - drag.start.y;
     if (drag.kind === "alt-region") {
-      if (Math.hypot(dx * screen.x, dy * screen.y) < 4 || !this.startDuplicateMove(drag)) return;
+      if (drag.travel < DRAG_THRESHOLD || !this.startDuplicateMove(drag)) return;
     }
-    const { gridSnap, gridSize } = this.state.appearance;
-    const targets = drag.kind === "move" && e.shiftKey ? { x: [], y: [] } : { x: [...drag.targets.x], y: [...drag.targets.y] };
-    if (gridSnap && !(drag.kind === "move" && e.shiftKey)) {
-      for (const axis of ["x", "y"]) for (let index = 0; index <= gridSize; index++) targets[axis].push({ axis, position: index / gridSize, kind: "grid" });
+    if (drag.pending) {
+      if (drag.travel < DRAG_THRESHOLD) return;
+      this.checkpoint();
+      drag.pending = false;
     }
+    const targets = !this.snappingEnabled || drag.kind === "move" && e.shiftKey ? NO_SNAPS : drag.targets;
     const result = drag.kind === "move" ? moveGroup(drag.before, dx, dy, targets, screen) : resizeGroup(drag.before, drag.handle, dx, dy, e.shiftKey, targets, screen, { w: 1 / this.width, h: 1 / this.height });
     for (let index = 0; index < drag.refs.length; index++) {
       const box = this.geometryFor(drag.refs[index]), next = result.geometries[index], before = drag.before[index];
@@ -1629,8 +1862,17 @@ var BBoxEditor = class {
       this.select(drag.cycleTo);
       return;
     }
+    if (drag.pending) {
+      this.render();
+      return;
+    }
     if (drag.kind === "guide" && drag.remove) this.state.guides = this.state.guides.filter((guide) => guide.id !== drag.id);
     if (drag.kind === "marquee") {
+      if (drag.travel < DRAG_THRESHOLD) {
+        if (drag.id) this.select(drag.id, { toggle: true });
+        else this.render();
+        return;
+      }
       const { x, y, w, h } = drag.box;
       this.selectOwners(this.state.boxes.filter((box) => box.x < x + w && box.x + box.w > x && box.y < y + h && box.y + box.h > y));
       this.render();
@@ -1638,8 +1880,9 @@ var BBoxEditor = class {
     }
     if (drag.kind === "draw" || drag.kind === "modifier-draw") {
       const box = drag.box;
-      if (box.w * this.stage.clientWidth < 4 || box.h * this.stage.clientHeight < 4) {
+      if (drag.travel < DRAG_THRESHOLD || box.w * this.stage.clientWidth < 4 || box.h * this.stage.clientHeight < 4) {
         if (drag.kind === "modifier-draw" && drag.id) this.select(drag.id, { toggle: true });
+        else this.guides.render();
         return;
       }
       this.checkpoint();
@@ -1658,7 +1901,7 @@ var BBoxEditor = class {
     else if (d.kind === "taskbar") {
       if (d.before) this.taskbarOffsets.set(d.id, d.before);
       else this.taskbarOffsets.delete(d.id);
-    } else if (["guide", "move", "resize"].includes(d.kind)) {
+    } else if (!d.pending && ["guide", "move", "resize"].includes(d.kind)) {
       const before = this.past.pop();
       if (before) this.state = before.state;
     }
@@ -1841,6 +2084,18 @@ var BBoxEditor = class {
     this.render();
     this.renderLayers();
   }
+  nudge(direction, pixels) {
+    const boxes = this.selectedBoxes().filter((box) => !box.locked);
+    if (this.drag || !boxes.length) return false;
+    const [x, y] = direction;
+    const { geometries } = moveGroup(boxes, x * pixels / this.width, y * pixels / this.height, NO_SNAPS, { x: 1, y: 1 });
+    if (!geometries.some((box, index) => box.x !== boxes[index].x || box.y !== boxes[index].y)) return true;
+    this.checkpoint();
+    boxes.forEach((box, index) => Object.assign(box, { x: geometries[index].x, y: geometries[index].y, nobbox: false }));
+    this.changed();
+    this.render();
+    return true;
+  }
   keyDown(e) {
     e.stopPropagation();
     if (e.key === "Escape") {
@@ -1871,6 +2126,10 @@ var BBoxEditor = class {
         e.preventDefault();
         this.cloneSelected();
       }
+      return;
+    }
+    if (!e.altKey && NUDGE[e.key] && this.nudge(NUDGE[e.key], e.shiftKey ? 10 : 1)) {
+      e.preventDefault();
       return;
     }
     if (e.key === "Delete" || e.key === "Backspace") {
@@ -1930,9 +2189,9 @@ var BBoxEditor = class {
     return { x, y, w: Math.max(...gs.map((b) => b.x + b.w)) - x, h: Math.max(...gs.map((b) => b.y + b.h)) - y };
   }
   positionTaskbar() {
-    var _a;
+    var _a, _b;
     const b = this.selectionBounds();
-    if (!b || ["move", "resize"].includes((_a = this.drag) == null ? void 0 : _a.kind)) {
+    if (!b || this.controlHidesOverlays() || !((_a = this.drag) == null ? void 0 : _a.pending) && ["move", "resize", "marquee"].includes((_b = this.drag) == null ? void 0 : _b.kind)) {
       this.taskbar.hidden = true;
       return;
     }
@@ -1941,9 +2200,9 @@ var BBoxEditor = class {
       this.taskbar.hidden = true;
       return;
     }
-    const sx = w / v.width, sy = h / v.height, left = (s.left + b.x * s.width - v.left) * sx, top = (s.top + b.y * s.height - v.top) * sy, bounds = { left, top, right: left + b.w * s.width * sx, bottom: top + b.h * s.height * sy };
+    const sx = w / v.width, sy = h / v.height, left = (s.left + b.x * s.width - v.left) * sx, top = (s.top + b.y * s.height - v.top) * sy, bounds2 = { left, top, right: left + b.w * s.width * sx, bottom: top + b.h * s.height * sy };
     this.taskbar.hidden = false;
-    const r = this.taskbar.getBoundingClientRect(), position = placeTaskbar(bounds, w, h, r.width * sx || 300, r.height * sy || 38);
+    const r = this.taskbar.getBoundingClientRect(), position = placeTaskbar(bounds2, w, h, r.width * sx || 300, r.height * sy || 38);
     this.taskbar.hidden = !position.visible;
     if (position.visible) {
       this.taskbarAnchor = position;
@@ -2090,6 +2349,8 @@ var BBoxEditor = class {
   destroy() {
     var _a;
     this.destroyed = true;
+    for (const type of ["keydown", "keyup"]) this.window.removeEventListener(type, this.controlKey, true);
+    this.window.removeEventListener("blur", this.releaseControl);
     clearTimeout(this.noticeTimer);
     document.removeEventListener("pointerdown", this.documentPointer, true);
     this.observer.disconnect();

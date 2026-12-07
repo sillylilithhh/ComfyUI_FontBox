@@ -145,7 +145,7 @@ function checkOption(parent, label, update) {
 
 export function installPromptControls(editor) {
     editor.popup('layers', 'Region layers').classList.add('wide-popover');
-    const output = panel(editor, 'output', 'Output settings');
+    const output = editor.popup('output', 'Output settings');
     const changeOutput = (key, value) => {
         editor.checkpoint();
         editor.state[key] = value;

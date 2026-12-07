@@ -51,7 +51,8 @@ assert.equal(shadow.querySelector('.box.selected [data-key="text"]').value,'AFTE
 node.widgets.find(w=>w.name==='width').value=512;
 node.widgets.find(w=>w.name==='height').value=768;
 widget.options.onDraw();
-assert.equal(shadow.querySelector('[title="Canvas dimensions"]').textContent,'512 × 768 px');
+const stage=shadow.querySelector('.stage');
+assert(Math.abs(parseFloat(stage.style.width)/parseFloat(stage.style.height)-512/768)<1e-7);
 // Executed image inputs size the editor even when the upstream node has no browser preview.
 // The linked manual dimensions are retained for canvas sizing after the image disconnects.
 node.inputs[0].link=9;
@@ -63,14 +64,11 @@ node.onExecuted({
     fontbox_dims:[93,57],fontbox_input_dims:[512,256],fontbox_revision:[447],
     background_images:[{filename:'reference.png',type:'temp'}],
 });
-const stage=shadow.querySelector('.stage');
 assert.equal(stage.style.width,'93px');
 assert.equal(stage.style.height,'57px');
-assert.equal(shadow.querySelector('[title="Canvas dimensions"]').textContent,'93 × 57 px');
 node.inputs[0].link=null;
 widget.options.onDraw();
 assert.equal(parseFloat(stage.style.width)/parseFloat(stage.style.height),2);
-assert.equal(shadow.querySelector('[title="Canvas dimensions"]').textContent,'512 × 256 px');
 globalThis.Image=originalImage;
 
 assert.equal(warnings.length,0);widget.onRemove();console.warn=originalWarn;await window.happyDOM.close();

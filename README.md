@@ -33,12 +33,13 @@ The outputs follow Kijai’s Ideogram 4 prompt builder in the same order. To rep
 
 1. Fill in **background** and optionally add a high-level description. Choose **photo** or **art_style** to include a style description. The style palette button edits that style's colors.
 2. Draw a box. Choose **Object** for a described visual element or **Text** for lettering. Enter lettering verbatim in the text field and describe its appearance separately. Use the floating palette to add up to five region colors. The style palette takes up to 16 colors.
-3. Press **V** to select, edit, or move boxes. Drag a box label or edge to move it. Hold **Shift** while resizing to lock its aspect ratio. **Ctrl/Cmd-click** or **Shift-click** adds to the selection. **Ctrl/Cmd-drag** draws over existing regions. **Alt-click** cycles through overlaps. **Alt-drag** duplicates a box and moves the copy. Right-click the canvas to view, reorder, lock, duplicate, or delete regions. The top region is foremost in the caption.
-4. Edit bounds in pixels or on the 0–1000 grid in the inspector. Clear either bounds field to leave the region unplaced. Drag it or enter bounds to place it again.
+3. Press **V** to select or move boxes. **Shift-drag** starts a marquee even over a box. **Shift-click** or **Ctrl/Cmd-click** toggles a box in the selection. Drag a resize handle with **Shift** to lock the aspect ratio. Use the arrow keys to move the selection by one canvas pixel, or **Shift+arrow** to move it by ten. Hold **Ctrl** to temporarily hide the floating taskbar and labels while a box is selected.
+4. Click the magnet to toggle snapping. Its adjacent arrow opens the settings, where you can enable snapping to equal edge-to-edge gaps. **Ctrl/Cmd-drag** draws over existing regions. **Alt-click** cycles through overlaps, and **Alt-drag** duplicates a box and moves the copy. Right-click the canvas to view or arrange layers.
+5. Edit bounds in pixels or on the 0–1000 grid in the inspector. Clear either bounds field to leave the region unplaced. Drag it or enter bounds to place it again.
 
 The file menu imports and downloads complete caption JSON. The caption toolbar also copies or pastes JSON, with an option to insert only its regions. The templates menu saves named captions in the current ComfyUI user profile. Use background options to set brightness, show composition guides, or use sampling previews and recent generated images as visual references.
 
-Use **Compact**, **0–1000**, and **Y, X** output settings for Ideogram 4. Pretty formatting is available for inspection. Pixel coordinates and X-first order are available for other consumers.
+Open **Output settings** from the hamburger menu. Use **Compact**, **0–1000**, and **Y, X** for Ideogram 4. Pretty formatting is available for inspection. Pixel coordinates and X-first order are available for other consumers.
 
 ## Development
 
