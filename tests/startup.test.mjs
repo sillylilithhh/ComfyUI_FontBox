@@ -47,6 +47,11 @@ widget.value=saved;
 shadow.querySelector('button[aria-label="Select / move boxes (V)"]').click();
 shadow.querySelector('.box .body').dispatchEvent(new PointerEvent('pointerdown',{button:0,pointerId:1,clientX:250,clientY:60,bubbles:true,cancelable:true}));
 assert.equal(shadow.querySelector('.box.selected [data-key="text"]').value,'AFTER');
+// Manual size widgets drive the editor while no reference image is attached.
+node.widgets.find(w=>w.name==='width').value=512;
+node.widgets.find(w=>w.name==='height').value=768;
+widget.options.onDraw();
+assert.equal(shadow.querySelector('[title="Canvas dimensions"]').textContent,'512 × 768 px');
 // Executed image inputs size the editor even when the upstream node has no browser preview.
 // The linked manual dimensions are retained for canvas sizing after the image disconnects.
 node.inputs[0].link=9;

@@ -71,7 +71,11 @@ export function resolveBackground(node,app,api) {
 }
 
 export class BackgroundWatcher {
-    constructor(node,editor,app,api,{schedule=setInterval,cancel=clearInterval,report=error=>console.warn("[FontBox] Background preview is not ready:",error)}={}) {
+    constructor(node,editor,app,api,{
+        schedule=(callback,delay)=>globalThis.setInterval(callback,delay),
+        cancel=timer=>globalThis.clearInterval(timer),
+        report=error=>console.warn("[FontBox] Background preview is not ready:",error),
+    }={}) {
         Object.assign(this,{node,editor,app,api,schedule,cancel,report});this.lastKey=null;this.disposed=false;
     }
     reportOnce(error){const message=String(error?.message||error);if(message===this.lastError)return;this.lastError=message;try{this.report(error);}catch{}}
@@ -94,6 +98,12 @@ export class BackgroundWatcher {
         return current;
     }
     get ownsBackground(){return !!this.current?.url&&this.status!=="error";}
-    start(){if(this.disposed||this.timer!==undefined)return;try{this.timer=this.schedule(()=>this.refresh(),200);this.refresh();}catch(error){this.reportOnce(error);}}
+    start(refresh=()=>this.refresh()){
+        if(this.disposed||this.timer!==undefined)return;
+        try{
+            this.timer=this.schedule(refresh,200);
+            refresh();
+        }catch(error){this.reportOnce(error);}
+    }
     stop(){this.disposed=true;if(this.timer!==undefined)this.cancel(this.timer);}
 }

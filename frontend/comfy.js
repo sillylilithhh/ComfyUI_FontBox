@@ -119,6 +119,21 @@ function attach(node, inputName, options) {
         },
     });
     const watcher = new BackgroundWatcher(node, editor, app, api);
+    let previousScene = "";
+    let previousSize = "";
+    const refresh = () => {
+        watcher.refresh();
+        const scene = JSON.stringify(readScene(node));
+        if (scene !== previousScene) {
+            previousScene = scene;
+            editor.updatePromptControls?.();
+        }
+        const size = resolvedDimensions(node, executedSize).join("x");
+        if (previousSize !== size) {
+            previousSize = size;
+            editor.refreshDimensions();
+        }
+    };
     const widget = node.addDOMWidget(inputName, WIDGET, host, {
         getValue: () => editor.serialize(),
         setValue: value => editor.load(value),
@@ -128,7 +143,7 @@ function attach(node, inputName, options) {
         hideOnZoom: false,
         selectOn: [],
         afterResize: () => editor.fit(),
-        onDraw: () => watcher.refresh(),
+        onDraw: refresh,
     });
     widget.computeSize = width => [width, 560];
     widget.serializeValue = () => editor.serialize();
@@ -154,28 +169,8 @@ function attach(node, inputName, options) {
         editor.sync(output);
     };
 
-    let previousScene = "";
-    let previousSize = "";
-    const refresh = () => {
-        watcher.refresh();
-        const scene = JSON.stringify(readScene(node));
-        if (scene !== previousScene) {
-            previousScene = scene;
-            editor.updatePromptControls?.();
-        }
-        const size = resolvedDimensions(node, executedSize).join("x");
-        if (previousSize !== size) {
-            previousSize = size;
-            editor.refreshDimensions();
-        }
-    };
-    const start = () => {
-        if (watcher.disposed || watcher.timer !== undefined) return;
-        watcher.timer = watcher.schedule(refresh, 200);
-        refresh();
-    };
-    instances.set(node, {editor, watcher, refresh, start, showOverride});
-    queueMicrotask(start);
+    instances.set(node, {editor, refresh, showOverride});
+    queueMicrotask(() => watcher.start(refresh));
     return {widget};
 }
 

@@ -46,4 +46,32 @@ attached=true;startupTick();await Promise.resolve();assert.equal(startup.status,
 // A synchronous preview failure must also leave the drawing UI usable.
 const brokenPreview=new BackgroundWatcher(node,{setBackground(){throw new Error('Preview temporarily unavailable');},notify(){}},app,api,{report(){}});
 assert.doesNotThrow(()=>brokenPreview.refresh());assert.equal(brokenPreview.status,'error');assert(!brokenPreview.ownsBackground);brokenPreview.stop();
+// Browser timers reject a receiver other than the global object.
+const nativeSchedule=globalThis.setInterval,nativeCancel=globalThis.clearInterval;
+const originalCalls=calls.length;
+let scheduled,refreshCount=0;
+try {
+    globalThis.setInterval=function(callback,delay){
+        assert.equal(this,globalThis);
+        assert.equal(delay,200);
+        scheduled=callback;
+        return 456;
+    };
+    globalThis.clearInterval=function(id){
+        assert.equal(this,globalThis);
+        assert.equal(id,456);
+        scheduled=null;
+    };
+    const live=new BackgroundWatcher(node,editor,app,api,{report(error){throw error;}});
+    live.start(()=>{live.refresh();refreshCount++;});
+    assert.equal(refreshCount,1);
+    assert.equal(calls.length,originalCalls+1);
+    scheduled();
+    assert.equal(refreshCount,2);
+    live.stop();
+    assert.equal(scheduled,null);
+} finally {
+    globalThis.setInterval=nativeSchedule;
+    globalThis.clearInterval=nativeCancel;
+}
 console.log('Live backgrounds: file changes/uploads, URL encoding, reroutes, cached images, no-run refresh, disconnect, failure fallback, and timer cleanup passed.');

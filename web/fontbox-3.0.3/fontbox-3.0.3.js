@@ -1,4 +1,4 @@
-// FontBox 3.0.2: self-contained frontend and embedded styles.
+// FontBox 3.0.3: self-contained frontend and embedded styles.
 
 // frontend/comfy.js
 import { app } from "../../scripts/app.js";
@@ -2140,7 +2140,11 @@ function resolveBackground(node, app2, api2) {
   return { key: `pending:${sourceKey}`, connected: true, url: null };
 }
 var BackgroundWatcher = class {
-  constructor(node, editor, app2, api2, { schedule = setInterval, cancel = clearInterval, report = (error) => console.warn("[FontBox] Background preview is not ready:", error) } = {}) {
+  constructor(node, editor, app2, api2, {
+    schedule = (callback, delay) => globalThis.setInterval(callback, delay),
+    cancel = (timer) => globalThis.clearInterval(timer),
+    report = (error) => console.warn("[FontBox] Background preview is not ready:", error)
+  } = {}) {
     Object.assign(this, { node, editor, app: app2, api: api2, schedule, cancel, report });
     this.lastKey = null;
     this.disposed = false;
@@ -2190,11 +2194,11 @@ var BackgroundWatcher = class {
     var _a;
     return !!((_a = this.current) == null ? void 0 : _a.url) && this.status !== "error";
   }
-  start() {
+  start(refresh = () => this.refresh()) {
     if (this.disposed || this.timer !== void 0) return;
     try {
-      this.timer = this.schedule(() => this.refresh(), 200);
-      this.refresh();
+      this.timer = this.schedule(refresh, 200);
+      refresh();
     } catch (error) {
       this.reportOnce(error);
     }
@@ -2318,6 +2322,22 @@ function attach(node, inputName, options) {
     }
   });
   const watcher = new BackgroundWatcher(node, editor, app, api);
+  let previousScene = "";
+  let previousSize = "";
+  const refresh = () => {
+    var _a;
+    watcher.refresh();
+    const scene = JSON.stringify(readScene(node));
+    if (scene !== previousScene) {
+      previousScene = scene;
+      (_a = editor.updatePromptControls) == null ? void 0 : _a.call(editor);
+    }
+    const size = resolvedDimensions(node, executedSize).join("x");
+    if (previousSize !== size) {
+      previousSize = size;
+      editor.refreshDimensions();
+    }
+  };
   const widget = node.addDOMWidget(inputName, WIDGET, host, {
     getValue: () => editor.serialize(),
     setValue: (value) => editor.load(value),
@@ -2327,7 +2347,7 @@ function attach(node, inputName, options) {
     hideOnZoom: false,
     selectOn: [],
     afterResize: () => editor.fit(),
-    onDraw: () => watcher.refresh()
+    onDraw: refresh
   });
   widget.computeSize = (width) => [width, 560];
   widget.serializeValue = () => editor.serialize();
@@ -2352,29 +2372,8 @@ function attach(node, inputName, options) {
     }
     editor.sync(output);
   };
-  let previousScene = "";
-  let previousSize = "";
-  const refresh = () => {
-    var _a;
-    watcher.refresh();
-    const scene = JSON.stringify(readScene(node));
-    if (scene !== previousScene) {
-      previousScene = scene;
-      (_a = editor.updatePromptControls) == null ? void 0 : _a.call(editor);
-    }
-    const size = resolvedDimensions(node, executedSize).join("x");
-    if (previousSize !== size) {
-      previousSize = size;
-      editor.refreshDimensions();
-    }
-  };
-  const start = () => {
-    if (watcher.disposed || watcher.timer !== void 0) return;
-    watcher.timer = watcher.schedule(refresh, 200);
-    refresh();
-  };
-  instances.set(node, { editor, watcher, refresh, start, showOverride });
-  queueMicrotask(start);
+  instances.set(node, { editor, refresh, showOverride });
+  queueMicrotask(() => watcher.start(refresh));
   return { widget };
 }
 app.registerExtension({
