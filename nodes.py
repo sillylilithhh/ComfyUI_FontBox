@@ -21,7 +21,13 @@ def first_frame(image):
 
 
 def render_preview(boxes, width, height, reference, brightness):
-    base = reference.resize((width, height), Image.Resampling.LANCZOS) if reference else Image.new("RGB", (width, height), "#2b2c2f")
+    base = Image.new("RGB", (width, height), "#2b2c2f")
+    if reference is not None:
+        scale = min(width / reference.width, height / reference.height)
+        fitted_width = max(1, round(reference.width * scale))
+        fitted_height = max(1, round(reference.height * scale))
+        fitted = reference.resize((fitted_width, fitted_height), Image.Resampling.LANCZOS)
+        base.paste(fitted, ((width - fitted_width) // 2, (height - fitted_height) // 2))
     base = ImageEnhance.Brightness(base).enhance(brightness / 100)
     font_size = max(11, min(32, round(height / 55)))
     try:
@@ -76,7 +82,7 @@ class FontBoxIdeogram4(io.ComfyNode):
                 io.String.Input("lighting", default=""),
                 io.String.Input("medium", default=""),
                 io.Combo.Input("import_mode", options=["when empty", "always"], default="when empty"),
-                io.Image.Input("image", optional=True, tooltip="Optional reference for the editor and preview."),
+                io.Image.Input("image", optional=True, tooltip="Optional reference centered on the canvas at its original aspect ratio."),
                 io.String.Input("import_json", default="", optional=True, force_input=True),
                 io.BoundingBox.Input("bboxes", optional=True, force_input=True, socketless=False),
                 EDITOR.Input("editor_state", optional=True, extra_dict={"default": "{}"}),

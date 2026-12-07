@@ -105,14 +105,24 @@ class BackendTests(unittest.TestCase):
         import folder_paths
         from tempfile import TemporaryDirectory
 
-        image = torch.stack([torch.ones((64, 64, 3)), torch.zeros((64, 64, 3))])
         original = folder_paths.get_temp_directory()
         with TemporaryDirectory(dir=ROOT.parent) as folder:
             folder_paths.set_temp_directory(folder)
             try:
-                output = self.run_node(image=image, editor_state={"brightness": 100})
+                for image_width, image_height, left, top, right, bottom in (
+                    (64, 64, 40, 0, 120, 80),
+                    (128, 32, 0, 20, 160, 60),
+                    (128, 64, 0, 0, 160, 80),
+                ):
+                    with self.subTest(image_width=image_width, image_height=image_height):
+                        frame = torch.ones((image_height, image_width, 3))
+                        image = torch.stack([frame, torch.zeros_like(frame)])
+                        output = self.run_node(image=image, editor_state={"brightness": 100})
+                        preview = output.result[1]
+                        self.assertEqual(tuple(preview.shape), (1, 80, 160, 3))
+                        expected = torch.zeros((80, 160), dtype=torch.bool)
+                        expected[top:bottom, left:right] = True
+                        self.assertTrue(torch.equal((preview[0] == 1).all(dim=-1), expected))
+                        self.assertEqual(len(output.ui["background_images"]), 1)
             finally:
                 folder_paths.set_temp_directory(original)
-        self.assertEqual(tuple(output.result[1].shape), (1, 80, 160, 3))
-        self.assertTrue(torch.all(output.result[1] == 1))
-        self.assertEqual(len(output.ui["background_images"]), 1)

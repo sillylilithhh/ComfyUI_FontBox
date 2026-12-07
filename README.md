@@ -21,7 +21,7 @@ Add **FontBox · Ideogram 4 Prompt Builder**. The node can run alongside KJNodes
 | `preview` | Connect to **Preview Image** to inspect the layout. |
 | `bboxes` output | Pixel-space boxes, grouped by frame, for ComfyUI bounding-box nodes. |
 | `width` and `height` outputs | Use as your generation dimensions. Choose multiples of 16. |
-| `image` input | Optional reference image for the canvas and preview. The width and height widgets still control the canvas aspect ratio. |
+| `image` input | Centers the reference at its original proportions in the editor and preview. Set the canvas width and height to the same ratio for an edge-to-edge fit. |
 | `bboxes` input | Seed regions from pixel-space ComfyUI bounding boxes while the editor is empty. |
 | `import_json` input | Accept a caption string from KJNodes or another node. **When empty** seeds the editor while there are no local regions. **Always** makes the wired caption authoritative on every run. |
 
